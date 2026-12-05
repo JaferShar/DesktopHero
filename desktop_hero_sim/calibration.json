@@ -1,0 +1,81 @@
+{
+  "bus_serial": "5B3E090192",
+  "joints": {
+    "rev_motor_01": {
+      "id": 1,
+      "offset": 2043,
+      "direction": 1,
+      "scale": 0.0015339807878856412,
+      "lo": -1.5509,
+      "hi": 1.5509
+    },
+    "rev_motor_02": {
+      "id": 2,
+      "offset": 2039,
+      "direction": 1,
+      "scale": 0.0015339807878856412,
+      "lo": -1.6122,
+      "hi": 1.6122
+    },
+    "rev_motor_03": {
+      "id": 3,
+      "offset": 2077,
+      "direction": 1,
+      "scale": 0.0015339807878856412,
+      "lo": -1.761,
+      "hi": 1.761
+    },
+    "rev_motor_04": {
+      "id": 4,
+      "offset": 2021,
+      "direction": 1,
+      "scale": 0.0015339807878856412,
+      "lo": -1.7533,
+      "hi": 1.7533
+    },
+    "rev_motor_05": {
+      "id": 5,
+      "offset": 1813,
+      "direction": 1,
+      "scale": 0.0015339807878856412,
+      "lo": -2.62,
+      "hi": 3.252
+    },
+    "rev_motor_06": {
+      "id": 6,
+      "offset": 1911,
+      "direction": 1,
+      "scale": 0.0015339807878856412,
+      "lo": -1.3775,
+      "hi": 1.7641
+    },
+    "rev_motor_07": {
+      "id": 7,
+      "offset": 2276,
+      "direction": 1,
+      "scale": 0.0015339807878856412,
+      "lo": -3.2014,
+      "hi": 2.7336
+    },
+    "rev_motor_08": {
+      "id": 8,
+      "offset": 2841,
+      "direction": -1,
+      "scale": 0.0013889029003783101,
+      "lo": 0.0,
+      "hi": 2.2028
+    }
+  },
+  "calibrated_at": "2026-12-05 13:14:05",
+  "zero_raw": {
+    "1": 2043,
+    "2": 2039,
+    "3": 2077,
+    "4": 2021,
+    "5": 1813,
+    "6": 1911,
+    "7": 2276,
+    "8": 1307
+  },
+  "note": "q = direction*(ticks-offset)*scale wrapped around the middle of [lo, hi]; written by calibrate.py"
+}
