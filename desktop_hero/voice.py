@@ -222,6 +222,9 @@ COOLDOWN = {
     "life_low": 30, "food_low": 30, "stamina_low": 60, "drink": 5, "power_spell": 4,
 }
 IMPORTANT = {"encounter", "victory", "defeat", "fight"}   # these are never skipped
+# During a fight the narrator talks much less: room to shout "Feuerball!" (mic.py) and less noise in the mic.
+FIGHT_COOLDOWN = {"enemy_hit": 12, "power_spell": 10, "player_hit": 8, "posture_bad": 60,
+                  "stamina_low": 120, "food_low": 60, "life_low": 60}
 
 # ---- emotions: ElevenLabs audio tags, chosen from the game state -------------------------------
 # Only eleven_v4 / eleven_v4_turbo / eleven_v3 understand tags; for other models they are stripped
@@ -297,6 +300,7 @@ class Voice:
         self._last = {}
         self._bad_times = []                       # times of posture BAD events (for the mood)
         self.paused = False                        # True while the recap radio play runs
+        self.in_fight = False                      # between "fight" and victory/defeat
         self.water_low = False
         self._queue = queue.Queue(maxsize=2)
         self._busy = False
@@ -318,6 +322,10 @@ class Voice:
     def on_event(self, event):
         name, val = event
         now = time.monotonic()
+        if name == "fight":
+            self.in_fight = True
+        elif name in ("victory", "defeat", "encounter"):
+            self.in_fight = False
         if name == "food" and val in ("low", "recovered"):
             self.water_low = val == "low"
         elif name == "posture" and val == "BAD":
@@ -330,7 +338,8 @@ class Voice:
         now = time.monotonic()
         if self.paused:
             return
-        if now - self._last.get(key, -1e9) < COOLDOWN.get(key, 5):
+        cooldown = FIGHT_COOLDOWN.get(key, COOLDOWN.get(key, 5)) if self.in_fight else COOLDOWN.get(key, 5)
+        if now - self._last.get(key, -1e9) < cooldown:
             return
         if self._busy and key not in IMPORTANT:
             return                                   # someone's talking -> skip the unimportant one

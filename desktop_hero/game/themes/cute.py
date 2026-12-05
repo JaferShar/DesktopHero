@@ -120,6 +120,7 @@ class CuteTheme(Theme):
                  power_ready="  ·  Mega-Herz bereit!",
                  victory="YAY!  Wieder gut gelaunt!",
                  power_popup="MEGA-HERZ!",
+                 shout_ready="  ·  Glitzerherz geladen!",
                  rep_popup="+1 Glitzer",
                  bad_posture="Schön gerade sitzen!",
                  power_label="Mega-Herz bereit")

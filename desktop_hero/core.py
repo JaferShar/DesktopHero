@@ -34,6 +34,7 @@ def parse_args(argv=None):
     ap.add_argument("--drink-cam", default=None, help="camera for drinking (default: --front-cam)")
     ap.add_argument("--lang", default="de", choices=["de", "en"], help="voice language")
     ap.add_argument("--no-voice", action="store_true", help="start without voice")
+    ap.add_argument("--mic", action="store_true", help="shout spells via microphone (ElevenLabs realtime STT)")
     ap.add_argument("--no-recap", action="store_true", help="no radio-play recap at exit (key r still works)")
     ap.add_argument("--fullscreen", action="store_true", help="start in fullscreen")
     ap.add_argument("--pip", action="store_true", help="(OpenCV version) side camera thumbnail also in normal mode")
@@ -103,6 +104,10 @@ class DesktopHeroCore:
         self.recent = []                   # [(time string, event), ...] for the debug view
         self.listeners = []                # e.g. the game world: called with every event
         self.stats = SessionStats()        # for the recap (recap.py)
+        self.mic = None
+        if getattr(args, "mic", False):
+            from mic import Mic
+            self.mic = Mic()
         self.now = self.last
 
     # ------------------------------------------------------------------
@@ -147,6 +152,12 @@ class DesktopHeroCore:
             self.gauges.drink()
             events.append(("drink", self.drink.drinks))
 
+        if self.mic:
+            for cmd in self.mic.drain():
+                if cmd == "power":
+                    self.shout_power()
+                elif cmd == "drink":
+                    self.manual_drink()
         events += self.gauges.update(dt, posture_score=self.posture.score if self.posture else None)
         self.stats.sample(self.posture.score if self.posture else None, dt)
         for ev in events:
@@ -157,6 +168,13 @@ class DesktopHeroCore:
     def trigger_encounter(self):
         for ev in self.encounters.trigger(time.monotonic()):
             self.emit(ev)
+
+    def shout_power(self):
+        """'Feuerball!' (microphone) or key p."""
+        if self.encounters.shout(time.monotonic()):
+            self.emit(("shout", "power"))
+        else:
+            print("Feuerball only works in a fight")
 
     def manual_drink(self):
         self.gauges.drink()
@@ -180,5 +198,7 @@ class DesktopHeroCore:
         return e.enemy.exercise if (e.enemy and e.state == "FIGHT") else self.free_squat
 
     def close(self):
+        if self.mic:
+            self.mic.close()
         for s in self.sources.values():
             s.close()

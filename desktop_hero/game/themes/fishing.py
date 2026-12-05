@@ -151,6 +151,7 @@ class FishingTheme(Theme):
                  power_ready="  ·  Kraftzug bereit!",
                  victory="GEFANGEN!",
                  power_popup="KRAFTZUG!",
+                 shout_ready="  ·  Kraftzug geladen!",
                  rep_popup="+1 Kraft",
                  bad_posture="Gerade sitzen!",
                  power_label="Kraftzug bereit")

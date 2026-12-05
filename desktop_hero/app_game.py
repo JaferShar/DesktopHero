@@ -2,7 +2,7 @@
 app_game.py – Desktop Hero as a game world (pygame). main.py / main_debug.py start it.
 
 Logic: core.py (identical for all views). Graphics: game/ (placeholders until real PNGs exist in assets/).
-Keys: e=enemy  d=drank (manual)  c=calibrate posture  r=recap (radio play)  m=mute  f / F11=fullscreen  1/2/3=theme  q / Esc=quit
+Keys: e=enemy  d=drank (manual)  c=calibrate posture  r=recap (radio play)  p=Feuerball (shout)  m=mute  f / F11=fullscreen  1/2/3=theme  q / Esc=quit
 Touch/mouse: the 3 buttons bottom right switch the theme (wizard / cute / fishing).
 """
 import os
@@ -21,7 +21,7 @@ def run(debug=False, argv=None):
     print("Desktop Hero" + (" [DEBUG]" if debug else ""))
     for role, src in core.roles.items():
         print(f"  {role:6s} -> {src}")
-    print("  Tasten: e=Gegner  d=getrunken  c=Haltung kalibrieren  r=Rückblick  m=stumm  f=Vollbild  1/2/3=Theme  q=Ende")
+    print("  Tasten: e=Gegner  d=getrunken  c=Haltung kalibrieren  r=Rückblick  p=Feuerball  m=stumm  f=Vollbild  1/2/3=Theme  q=Ende")
 
     pygame.mixer.pre_init(44100, -16, 2, 512)                 # small buffer -> sound effects without lag
     pygame.init()
@@ -65,6 +65,8 @@ def run(debug=False, argv=None):
                         core.calibrate()
                     elif k == pygame.K_m:
                         core.toggle_voice()
+                    elif k == pygame.K_p:
+                        core.shout_power()
                     elif k == pygame.K_r:
                         if recap.busy():
                             recap.stop()

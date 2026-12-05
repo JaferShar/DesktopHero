@@ -29,6 +29,10 @@ REWARD_LIFE = 2
 # In a fight, a squat with enough mana becomes a POWER SPELL: double damage, costs mana.
 POWER_COST = 4                 # 4 points = 2 icons
 POWER_DAMAGE = 2
+# Shout spell (mic.py, or key p): "Feuerball!" in a fight loads a power spell for SHOUT_WINDOW seconds;
+# the next squat becomes a power spell for only SHOUT_COST mana (voice + body together).
+SHOUT_WINDOW = 3.0
+SHOUT_COST = POWER_COST // 2
 NORMAL_DAMAGE = 1
 # ---------------------------------------------------------------------------
 
@@ -63,6 +67,7 @@ class EncounterManager:
         self.last_rep_time = now
         self.wins = 0
         self.last_hit_power = False     # was the last hit a power spell? (for the animation)
+        self.shout_until = -1.0         # "Feuerball!" shouted -> power spell loaded until then
 
     # --- control ----------------------------------------------------------
     def trigger(self, now, kind=None):
@@ -73,6 +78,16 @@ class EncounterManager:
         self.enemy = Enemy(kind)
         self._set_state("AMBUSH", now)
         return [("encounter", kind)]
+
+    def shout(self, now):
+        """'Feuerball!' -> load a power spell for the next squat. Only in a fight. Returns True if loaded."""
+        if self.state != "FIGHT":
+            return False
+        self.shout_until = now + SHOUT_WINDOW
+        return True
+
+    def shout_loaded(self, now):
+        return self.state == "FIGHT" and now < self.shout_until
 
     def _set_state(self, state, now):
         self.state = state
@@ -109,9 +124,12 @@ class EncounterManager:
 
         elif self.state == "FIGHT":
             if self.enemy.exercise.update(kps, now):
-                power = self.gauges.stamina.value >= POWER_COST
+                shouted = now < self.shout_until
+                cost = SHOUT_COST if shouted else POWER_COST
+                power = self.gauges.stamina.value >= cost
+                self.shout_until = -1.0
                 if power:
-                    self.gauges.stamina.add(-POWER_COST)
+                    self.gauges.stamina.add(-cost)
                     events.append(("power_spell", self.enemy.kind))
                 self.last_hit_power = power
                 self.enemy.hp -= POWER_DAMAGE if power else NORMAL_DAMAGE

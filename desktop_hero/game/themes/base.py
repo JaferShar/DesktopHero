@@ -69,7 +69,10 @@ class Theme:
                 return self.texts["ambush"].format(name=self.title(enc.enemy.kind), left=f"{left:.0f}"), self.banner_colors["ambush"]
             return self.texts["ambush_hit"], self.banner_colors["ambush_hit"]
         if enc.state == "FIGHT" and enc.enemy:
-            extra = self.texts["power_ready"] if w.core.gauges.stamina.value >= POWER_COST else ""
+            if enc.shout_loaded(w.core.now):
+                extra = self.texts.get("shout_ready", "  ·  Feuerball geladen!")
+            else:
+                extra = self.texts["power_ready"] if w.core.gauges.stamina.value >= POWER_COST else ""
             return self.texts["fight"].format(reps=enc.enemy.exercise.reps) + extra, self.banner_colors["fight"]
         if enc.state == "VICTORY":
             return self.texts["victory"], self.banner_colors["victory"]

@@ -100,7 +100,7 @@ def event_to_sfx(ev, theme, power=False):
         return [("line_snap" if fish else "defeat", 0.0)]
     if name == "drink":
         return [("drink", 0.0)]
-    if name == "rep":
+    if name in ("rep", "shout"):                              # shout: "I heard you" sparkle
         return [("rep", 0.0)]
     if name == "posture" and val == "BAD":
         return [("posture_bad", 0.0)]
