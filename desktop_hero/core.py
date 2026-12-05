@@ -22,6 +22,7 @@ from modules.hydration import DrinkDetector
 from modules.posture import PostureChecker
 from modules.stance import is_standing
 from pose import PoseDetector
+from recap import SessionStats
 
 
 def parse_args(argv=None):
@@ -33,6 +34,7 @@ def parse_args(argv=None):
     ap.add_argument("--drink-cam", default=None, help="camera for drinking (default: --front-cam)")
     ap.add_argument("--lang", default="de", choices=["de", "en"], help="voice language")
     ap.add_argument("--no-voice", action="store_true", help="start without voice")
+    ap.add_argument("--no-recap", action="store_true", help="no radio-play recap at exit (key r still works)")
     ap.add_argument("--fullscreen", action="store_true", help="start in fullscreen")
     ap.add_argument("--pip", action="store_true", help="(OpenCV version) side camera thumbnail also in normal mode")
     ap.add_argument("--theme", default="wizard", choices=["wizard", "cute", "fishing"], help="theme at start")
@@ -100,6 +102,7 @@ class DesktopHeroCore:
         self.standing = False
         self.recent = []                   # [(time string, event), ...] for the debug view
         self.listeners = []                # e.g. the game world: called with every event
+        self.stats = SessionStats()        # for the recap (recap.py)
         self.now = self.last
 
     # ------------------------------------------------------------------
@@ -110,6 +113,7 @@ class DesktopHeroCore:
         stamp = time.strftime("%H:%M:%S")
         print(f"[{stamp}] EVENT {ev}")
         self.recent.append((stamp, ev))
+        self.stats.on_event(ev)
         del self.recent[:-10]
         self.voice.on_event(ev)
         for fn in self.listeners:
@@ -144,6 +148,7 @@ class DesktopHeroCore:
             events.append(("drink", self.drink.drinks))
 
         events += self.gauges.update(dt, posture_score=self.posture.score if self.posture else None)
+        self.stats.sample(self.posture.score if self.posture else None, dt)
         for ev in events:
             self.emit(ev)
         return events

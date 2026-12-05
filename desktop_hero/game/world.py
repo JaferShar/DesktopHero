@@ -85,6 +85,7 @@ class GameWorld:
         self._themes = {}
         self.theme = None
         self.buttons = []
+        self.recap = None                                    # set by app_game (recap.Recap)
         self.sfx = Sfx(theme if theme in THEME_KEYS else "wizard", enabled=core.voice.enabled)
         self.set_theme(theme if theme in THEME_KEYS else "wizard")
 
@@ -302,6 +303,9 @@ class GameWorld:
         if self.debug:
             self.draw_debug(screen, render_fps)
         self.draw_buttons(screen)
+        msg = self.recap.status_text() if self.recap else None
+        if msg:
+            self.draw_banner(screen, msg, (255, 230, 150), y=170)
         if not self.core.voice.enabled:
             t = self.f_small.render("STUMM", True, (255, 90, 90))
             screen.blit(t, (W - 20 - t.get_width(), 20 + CAM_H + 36))

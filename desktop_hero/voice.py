@@ -296,6 +296,7 @@ class Voice:
         self._client = None
         self._last = {}
         self._bad_times = []                       # times of posture BAD events (for the mood)
+        self.paused = False                        # True while the recap radio play runs
         self.water_low = False
         self._queue = queue.Queue(maxsize=2)
         self._busy = False
@@ -327,6 +328,8 @@ class Voice:
 
     def say_key(self, key, **values):
         now = time.monotonic()
+        if self.paused:
+            return
         if now - self._last.get(key, -1e9) < COOLDOWN.get(key, 5):
             return
         if self._busy and key not in IMPORTANT:
