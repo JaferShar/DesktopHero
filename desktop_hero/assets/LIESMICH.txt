@@ -1,0 +1,4 @@
+Eigene Grafiken pro Theme hier ablegen:
+  assets/wizard/   assets/cute/   assets/fishing/
+Welche Dateien (Name, Frames, Prompt-Idee): python make_asset_templates.py  -> assets_templates/<theme>/README.md
+Fehlt eine Datei, nimmt das Spiel automatisch den eingebauten Platzhalter.

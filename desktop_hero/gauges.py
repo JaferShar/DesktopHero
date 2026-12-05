@@ -44,9 +44,21 @@ class Gauges:
         self.food = Gauge("food")
         self.stamina = Gauge("stamina", value=MAX_POINTS / 2)
 
-    def update(self, dt, posture_state=None):
-        """dt = seconds since the last call. Returns a list of events, e.g. [('food', 'low')]."""
-        if posture_state == "BAD":
+    def update(self, dt, posture_state=None, posture_score=None):
+        """
+        dt = seconds since the last call. Returns a list of events, e.g. [('food', 'low')].
+
+        posture_score (0..1) is a GRADIENT:
+          1.0 -> full regeneration, 0.5 -> neutral, 0.0 -> full damage, linear in between.
+        Without a score the old GOOD/BAD logic applies (step 5).
+        """
+        if posture_score is not None:
+            rate = (posture_score - 0.5) * 2.0           # -1 .. +1
+            if rate < 0:
+                self.life.add(rate * LIFE_DAMAGE_PER_S * dt)
+            else:
+                self.life.add(rate * LIFE_REGEN_PER_S * dt)
+        elif posture_state == "BAD":
             self.life.add(-LIFE_DAMAGE_PER_S * dt)
         elif posture_state == "GOOD":
             self.life.add(LIFE_REGEN_PER_S * dt)

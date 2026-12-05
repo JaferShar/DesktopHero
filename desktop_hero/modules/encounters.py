@@ -25,12 +25,18 @@ HIT_DAMAGE = 2                 # 2 points = 1 heart
 VICTORY_SHOW = 3.0             # how long "Victory!" stays on screen
 REWARD_STAMINA = 4
 REWARD_LIFE = 2
+# Mana (the "stamina" gauge): squats OUTSIDE fights charge it.
+# In a fight, a squat with enough mana becomes a POWER SPELL: double damage, costs mana.
+POWER_COST = 4                 # 4 points = 2 icons
+POWER_DAMAGE = 2
+NORMAL_DAMAGE = 1
 # ---------------------------------------------------------------------------
 
 # Enemy types: name -> (HP, exercise class). Push-ups later: ("golem", 6, Pushup)
 ENEMY_TYPES = {
     "slime": {"hp": 5, "exercise": Squat, "title": "Schleim"},
     "bat": {"hp": 7, "exercise": Squat, "title": "Fledermaus"},
+    "golem": {"hp": 9, "exercise": Squat, "title": "Golem"},       # later: Pushup
 }
 
 
@@ -56,6 +62,7 @@ class EncounterManager:
         self.player_hit_flash_until = 0.0
         self.last_rep_time = now
         self.wins = 0
+        self.last_hit_power = False     # was the last hit a power spell? (for the animation)
 
     # --- control ----------------------------------------------------------
     def trigger(self, now, kind=None):
@@ -102,10 +109,15 @@ class EncounterManager:
 
         elif self.state == "FIGHT":
             if self.enemy.exercise.update(kps, now):
-                self.enemy.hp -= 1
+                power = self.gauges.stamina.value >= POWER_COST
+                if power:
+                    self.gauges.stamina.add(-POWER_COST)
+                    events.append(("power_spell", self.enemy.kind))
+                self.last_hit_power = power
+                self.enemy.hp -= POWER_DAMAGE if power else NORMAL_DAMAGE
                 self.enemy.hit_flash_until = now + 0.2
                 self.last_rep_time = now
-                events.append(("enemy_hit", self.enemy.hp))
+                events.append(("enemy_hit", max(self.enemy.hp, 0)))
                 if self.enemy.hp <= 0:
                     self.wins += 1
                     self.gauges.stamina.add(REWARD_STAMINA)

@@ -87,3 +87,36 @@ def draw_hud(frame, gauges, margin=12):
     cv2.addWeighted(overlay, 0.55, frame, 0.45, 0, frame)
     for i, (icon, value) in enumerate(rows):
         _draw_bar(frame, margin, top + i * (bar_h + 8), icon, value)
+
+
+def _score_color(score):
+    """0 -> red, 0.5 -> yellow, 1 -> green (BGR)."""
+    if score < 0.5:
+        t = score / 0.5
+        return (40, int(40 + 180 * t), 220)          # red -> yellow
+    t = (score - 0.5) / 0.5
+    return (40, 220, int(220 - 180 * t))              # yellow -> green
+
+
+def draw_posture_bar(frame, score, margin=12, segments=10):
+    """
+    Posture as a gradient bar directly above the HUD: 10 pixel blocks,
+    as many filled as the score says, colored from red (0) to green (1).
+    score=None -> grey bar "?" (no person visible).
+    """
+    h = frame.shape[0]
+    bar_h = 7 * PX
+    hud_top = h - margin - 3 * (bar_h + 8)
+    y = hud_top - 26
+    seg_w = ICON_W + GAP
+    width = segments * seg_w
+    overlay = frame.copy()
+    cv2.rectangle(overlay, (margin - 6, y - 6), (margin + width + 2, y + 16), OUTLINE, -1)
+    cv2.addWeighted(overlay, 0.55, frame, 0.45, 0, frame)
+    filled = 0 if score is None else int(round(score * segments))
+    color = (120, 120, 120) if score is None else _score_color(score)
+    for i in range(segments):
+        x0 = margin + i * seg_w
+        cv2.rectangle(frame, (x0, y), (x0 + ICON_W - 1, y + 10), color if i < filled else EMPTY, -1)
+    label = "?" if score is None else f"{int(round(score * 100))}%"
+    cv2.putText(frame, label, (margin + width + 8, y + 10), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)

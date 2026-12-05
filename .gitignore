@@ -5,3 +5,7 @@ __pycache__/
 *.pt
 *.zip
 desktop_hero_backup_*/
+
+*.env
+.env
+.env
