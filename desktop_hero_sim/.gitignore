@@ -1,0 +1,4 @@
+# machine-local runtime files
+.arm_*.lock
+wristcam_fail.jpg
+calibration.json.*

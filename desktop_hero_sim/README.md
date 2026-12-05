@@ -23,6 +23,9 @@ robot_mcp_server.py  ── IK + motion + grasp check ──>  MuJoCo (elrobot_s
 | `station_cams.py` | reads the two USB cameras from NormaCore Station (read only) |
 | `robot_bridge.py` | real arm via Station: servo ticks <-> sim radians (`RealElRobot`); read only for now |
 | `calibrate.py` | records `calibration.json` (offset, sign, scale per joint) with a live sim view on :8092 |
+| `calibrate_desk.py` | measures the real desk height under the gripper (paper test at 3 spots) -> `desk_z` in `calibration.json` |
+| `wristcam.py` | wrist camera: finds coloured objects on the white desk, pixel -> desk x, y |
+| `calibrate_wristcam.py` | learns the wrist camera mapping (object centred between the jaws, 3 views) -> `wristcam.json` |
 | `requirements.txt` | Python packages |
 
 ## Setup (once)
@@ -51,6 +54,8 @@ Real mode (Claude drives the REAL arm; every motion is checked in the sim first)
 ```bash
 python calibrate.py                 # once (see robot_bridge.py)
 python real_test.py                 # supervised first motion test
+python calibrate_desk.py            # real desk height (until then the gripper stays >= 4 cm up)
+python calibrate_wristcam.py        # wrist camera -> desk mapping (for scan_desk / pick_object)
 ELROBOT_MODE=real python agent.py "..."
 ```
 Safety in real mode: targets clamped to the URDF limits and Station's end stops, joint speed
@@ -58,6 +63,12 @@ limited in the bridge (0.5 rad/s), gentle gripper (servo torque limit + stall de
 the motion stops and holds if readings are missing/jump, a servo reports an error or a joint
 lags its command (blocked). Emergency stop: the red **STOP** button (or Space) in the web UI,
 the `stop` tool, or Ctrl+C. After a stop only a human can resume (button in the web UI).
+real -> sim -> real: the arm's joints are mirrored into the sim all the time; `scan_desk` puts the
+sim objects where the wrist camera sees the real ones, and `pick_object` looks again right above
+the object before it grasps. Arm postures: crouched (J2 forward, J3 folded down) within a joint
+load budget of 18 % (the servos' overload protection trips at about 20 %).
+Only one process may control the arm; real mode needs its own web UI (STOP button).
+Torque off after a run: `python robot_bridge.py --release` (hand on the arm).
 
 Web UI without Claude (sim + cameras; `--demo` keeps picking/placing the cube):
 ```bash
@@ -93,6 +104,8 @@ claude mcp add elrobot -- python /full/path/to/robot_mcp_server.py
 | `move_gripper_to(x, y, z, yaw_deg)` | gripper pointing down, IK done by the server |
 | `open_gripper` / `close_gripper` | close reports `holding` only if both finger pads touch the object |
 | `go_home` | safe pose above the desk |
+| `scan_desk` | real mode: the wrist camera looks at the desk and moves the simulated objects to the real ones |
+| `stop` | emergency stop (real arm holds; a human resumes in the web UI) |
 
 Coordinates: robot base at the origin, +z up, the arm faces +y.
 Reachable with the gripper pointing down: x −0.25…0.25, y 0.08…0.30, z 0…0.12 m.

@@ -16,6 +16,7 @@ Coordinates: metres, robot base at the origin, +z up, the arm faces +y.
 NEVER print() to stdout here: stdout is the MCP channel. Log to stderr.
 """
 import functools
+import math
 import os
 import sys
 import threading
@@ -56,12 +57,43 @@ FINGER_PER_RAD = 0.0115     # finger slide per gripper gear radian (equality in 
 ARM_JOINTS = [f"rev_motor_0{i}" for i in range(1, 8)]
 GRIPPER_ACT = "servo_08"
 GRIPPER_OPEN, GRIPPER_CLOSED = 0.0, 2.2
-OBJECTS = ["cube", "pen_red", "pen_blue", "paper"]
+OBJECTS = ["snack", "pen_red", "pen_blue", "paper"]
 # reachable with the gripper pointing down (measured with the IK below)
 WORKSPACE = dict(x=(-0.25, 0.25), y=(0.08, 0.30), z=(0.0, 0.12))
 
 # ----------------------------------------------------------------------------
-model = mujoco.MjModel.from_xml_path(SCENE)
+UNCALIBRATED_MIN_Z = 0.04                 # real mode without desk_z: the gripper stays this high
+
+
+def _desk_height():
+    """Real desk surface height (m) above the robot base: $ELROBOT_DESK_Z, else desk_z from
+    calibration.json (twin/real only). None = not calibrated."""
+    if os.environ.get("ELROBOT_DESK_Z"):
+        return float(os.environ["ELROBOT_DESK_Z"])
+    if not MIRROR:
+        return None
+    try:
+        import json
+        with open(os.path.join(HERE, "calibration.json")) as fh:
+            dz = json.load(fh).get("desk_z")
+        return None if dz is None else float(dz)
+    except (OSError, ValueError):
+        return None
+
+
+DESK_Z = _desk_height()
+_spec = mujoco.MjSpec.from_file(SCENE)
+if DESK_Z:
+    # static world geometry is placed at compile time: shift the desk, the cup and the loose
+    # objects in the spec, so the simulation matches the measured real desk
+    for _g in _spec.geoms:
+        if _g.name == "desk" or _g.name.startswith("cup_"):
+            _g.pos[2] += DESK_Z
+    for _b in _spec.bodies:
+        if any(_j.type == mujoco.mjtJoint.mjJNT_FREE for _j in _b.joints):
+            _b.pos[2] += DESK_Z
+    WORKSPACE["z"] = (WORKSPACE["z"][0] + DESK_Z, WORKSPACE["z"][1] + DESK_Z)
+model = _spec.compile()
 data = mujoco.MjData(model)
 ik_data = mujoco.MjData(model)
 lock = threading.RLock()
@@ -93,6 +125,9 @@ def _subtree(root):
 ROBOT_BODIES = _subtree(_j1_body)         # moving robot parts: J1 link .. jaws
 bot = None                                # RealElRobot in real/twin mode
 real_error = None                         # why the real arm was not enabled at startup
+cams = None                               # StationCams (web UI mode): wrist + top camera frames
+_exact_yaw = False                        # True while looking with the wrist camera: no yaw+180 swap
+_precise = True                           # False while looking: no touch-up moves (position is measured)
 
 
 def _obj_qadr(name):
@@ -253,19 +288,81 @@ def solve_ik(pos, yaw_deg, q_start):
 _rng = np.random.default_rng(0)
 
 
-def solve_ik_best(pos, yaw_deg):
-    """Try the current pose first, then a few other start poses (avoids local minima)."""
+_seed_rng = np.random.default_rng(5)
+_SEEDS = [np.zeros(7)] + [_seed_rng.uniform(arm_lo, arm_hi) * 0.8 for _ in range(64)]   # fixed set
+SERVO_TORQUE = 2.94          # N·m, ST3215 at 12 V (URDF effort)
+LOAD_BUDGET = float(os.environ.get("ELROBOT_LOAD_BUDGET", "18"))  # % : servo overload trips at ~20 % (model)
+_load_data = mujoco.MjData(model)
+
+
+def hold_load(q):
+    """Percent of the servo torque each arm joint needs to hold pose q against gravity."""
+    _load_data.qpos[arm_qadr] = q
+    mujoco.mj_forward(model, _load_data)
+    return np.abs(_load_data.qfrc_bias[arm_dadr]) / SERVO_TORQUE * 100
+
+
+def _peak_load(q):
+    """Highest holding load of the joints that carry the arm (J2, J3, J4), in percent."""
+    return float(np.max(hold_load(q)[1:4]))
+
+
+def com_height(q):
+    """Height (m) of the centre of mass of the moving arm in pose q."""
+    _load_data.qpos[arm_qadr] = q
+    mujoco.mj_forward(model, _load_data)
+    return float(_load_data.subtree_com[_j1_body][2])
+
+
+CROUCH_J2, CROUCH_J3 = math.radians(3), math.radians(-30)
+
+
+def _crouched(q):
+    """The posture family to use: shoulder leaning forward (J2 >= +3 deg) with the elbow folded
+    down (J3 <= -30 deg): low centre of gravity. Not the upright 'tower' (J2 ~ 0) and not the
+    reversed elbow-up solutions (J2 < 0, J3 > 0) the model also has."""
+    return q[1] >= CROUCH_J2 and q[2] <= CROUCH_J3
+
+
+def _pose_cost(q, q_now):
+    """Lowest centre of gravity first (in mm), then joint load, then little reconfiguration.
+    The load budget is applied as a hard filter before this."""
+    return com_height(q) * 1000 + 0.3 * _peak_load(q) + 2.0 * float(np.max(np.abs(q - q_now)))
+
+
+def solve_ik_best(pos, yaw_deg, max_solutions=12):
+    """Several IK solutions (the arm has 7 joints, the task needs 6) and pick the one that
+    shares the load best (least J2 holding torque). Falls back to the most accurate one."""
     with lock:
         q_now = data.qpos[arm_qadr].copy()
-    best = solve_ik(pos, yaw_deg, q_now)
-    seeds = [np.zeros(7)] + [_rng.uniform(arm_lo, arm_hi) * 0.6 for _ in range(20)]   # stops early
-    for s in seeds:
-        if best[1] < 0.002:
-            break
-        cand = solve_ik(pos, yaw_deg, s)
-        if cand[1] < best[1]:
-            best = cand
-    return best
+    q_loc, e_loc = solve_ik(pos, yaw_deg, q_now)            # keep the current posture if it is fine:
+    if e_loc < 0.002 and _peak_load(q_loc) <= LOAD_BUDGET and _crouched(q_loc) and \
+            float(np.max(np.abs(q_loc - q_now))) < 0.6:     # short moves never switch posture families
+        return q_loc, e_loc
+    good, best, within = [], None, 0
+    for s in [q_now] + _SEEDS:
+        q, err = solve_ik(pos, yaw_deg, s)
+        if best is None or err < best[1]:
+            best = (q, err)
+        if err < 0.002 and all(np.max(np.abs(q - g)) > 0.15 for g in good):   # a different posture
+            good.append(q)
+            within += _peak_load(q) <= LOAD_BUDGET
+            if within >= 3 and len(good) >= max_solutions:
+                break
+    if not good:
+        return best
+    ok = [g for g in good if _peak_load(g) <= LOAD_BUDGET]   # within the load budget, if possible
+    pool = ok or good
+    pool = [g for g in pool if _crouched(g)] or pool          # crouched family, if it exists
+    q = min(pool, key=lambda c: _pose_cost(c, q_now))
+    mujoco.mj_kinematics(model, ik_data)
+    return q, float(np.linalg.norm(pos - _tcp_of(q)))
+
+
+def _tcp_of(q):
+    ik_data.qpos[arm_qadr] = q
+    mujoco.mj_kinematics(model, ik_data)
+    return ik_data.site_xpos[tcp_id].copy()
 
 
 def _move_arm(q_goal, duration):
@@ -377,6 +474,21 @@ def _set_arm(d, q, qd=None):
     d.ctrl[arm_act] = q[:7]
 
 
+_soft_target = None        # pick target: its sides may be brushed by the jaws, landing on top may not
+
+
+def _side_contact_only(d, name):
+    """True if every robot contact with object `name` pushes sideways (normal mostly horizontal)."""
+    b = model.body(name).id
+    for i in range(d.ncon):
+        c = d.contact[i]
+        b1, b2 = model.geom_bodyid[c.geom1], model.geom_bodyid[c.geom2]
+        if b in (b1, b2) and ((b1 in ROBOT_BODIES) or (b2 in ROBOT_BODIES)):
+            if abs(c.frame[2]) > 0.7:          # contact normal ~vertical: a jaw lands on top
+                return False
+    return True
+
+
 def _rollout(q0, goal, T, allow=()):
     """Run the planned trajectory in a copy of the live sim. The arm joints are pinned to the plan
     (the real servos track within ~1 deg); the gripper and the objects are simulated.
@@ -404,8 +516,11 @@ def _rollout(q0, goal, T, allow=()):
             _carry_attached(d)
         if k % 5 == 0:
             for part, other in _robot_contacts(d, held) - before:
-                if other not in allow and other != held:
-                    hits.setdefault(other, part)
+                if other in allow or other == held:
+                    continue
+                if other == _soft_target and _side_contact_only(d, other):
+                    continue
+                hits.setdefault(other, part)
     return {"collisions": [f"{part} would hit {other}" for other, part in hits.items()],
             "holding": _gripped_object(d)}
 
@@ -430,7 +545,11 @@ def _real_move(q_arm, grip, duration, allow=()):
     T = max(duration, 0.3,
             1.5 * float(np.max(np.abs(goal[:7] - q0[:7]))) / (0.9 * MAX_JOINT_SPEED),
             1.5 * abs(goal[7] - q0[7]) / (0.9 * GRIPPER_SPEED))
-    check = _rollout(q0, goal, T, allow)
+    # check where the REAL arm will be: command minus the servo sag measured right now (per joint)
+    real_now = np.array(bot.read_joints())
+    js = np.zeros(8)
+    js[:7] = np.clip(np.array(bot._cmd[:7]) - real_now[:7], -0.1, 0.1)
+    check = _rollout(q0 - js, goal - js, T, allow)
     if check["collisions"]:
         raise SimCheckFailed("; ".join(check["collisions"]))
     t0 = time.time()
@@ -444,6 +563,10 @@ def _real_move(q_arm, grip, duration, allow=()):
     for _ in range(int(0.4 * REAL_RATE)):           # settle on the final target
         bot.write_joints(goal[:7], goal[7])
         time.sleep(1 / REAL_RATE)
+    peak = bot.pop_peak_load()
+    if peak:
+        log.info("peak servo load %s (overload protection trips at 25 %% for 2 s)",
+                 " ".join(f"{k}={v:.0f}%" for k, v in peak.items()))
     return check
 
 
@@ -459,13 +582,15 @@ def _attach(name):
 
 # jaw gap (between the pads) = JAW_GAP_OPEN - JAW_GAP_PER_RAD * gear angle (measured in this model)
 JAW_GAP_OPEN, JAW_GAP_PER_RAD = 0.0502, 0.023
-PRESHAPE_MARGIN = 0.010     # m: open only this much wider than the object before a grasp
+PRESHAPE_MARGIN = 0.016     # m: open this much wider than the object before a grasp (8 mm per side)
 
 
+APPROACH_DZ = 0.04          # m: approach / lift / carry this far above the grasp height
 MIN_GRASP_HEIGHT = 0.008    # m: flatter objects (paper) cannot be picked with the jaws
 # m between the jaw tips and the desk at the lowest grasp; thin objects (pens) need the tips
 # below their middle, so this must stay small. The real arm's height accuracy depends on the calibration.
-DESK_CLEARANCE = float(os.environ.get("ELROBOT_DESK_CLEARANCE", "0.0015"))
+DESK_CLEARANCE = float(os.environ.get("ELROBOT_DESK_CLEARANCE",
+                                      "0.005" if MODE == "real" else "0.0015"))   # real: few mm of error left
 grasp = {"yaw": 0.0, "height": 0.015}   # how the held object was picked: used by place_at
 _GEOM = mujoco.mjtGeom
 
@@ -509,6 +634,7 @@ def _grasp_options(name):
 
 
 _zmin = None
+_desk_calibration_running = False             # set by calibrate_desk.py
 _sag = {"at": None, "offset": np.zeros(3)}    # real mode: last measured servo sag (aim - reached)
 
 
@@ -519,12 +645,14 @@ def _safe_grasp_z(x, y, yaw, z_wanted):
     with lock:
         d.qpos[:] = data.qpos
     z = max(z_wanted, _z_min_grasp() - DESK_CLEARANCE - 0.002)
+    family = {yw: solve_ik_best(np.array([x, y, z]), yw)[0] for yw in (yaw, yaw + 180.0)}   # posture choice
     for _ in range(25):                          # 1 mm steps, at most 25 mm up
         clear = True
         for yw in (yaw, yaw + 180.0):
-            q, err = solve_ik_best(np.array([x, y, z]), yw)
+            q, err = solve_ik(np.array([x, y, z]), yw, family[yw])   # same posture, followed locally
             if err > 0.01:
                 continue
+            family[yw] = q
             d.qpos[arm_qadr] = q
             mujoco.mj_forward(model, d)
             if any(o == "desk" for _, o in _robot_contacts(d)):
@@ -609,9 +737,30 @@ server = _Server(
         "above the object (z = 0.08), descend to its centre height, close_gripper, lift to z = 0.10. "
         "get_scene_state tells the mode: in 'real' mode every motion is checked in the simulation and "
         "then executed by the REAL arm. If a tool reports a SAFETY STOP, do not retry: stop and tell "
-        "the user. Call stop() at once if anything looks wrong."
+        "the user. Call stop() at once if anything looks wrong. In 'real' mode call scan_desk() "
+        "first so the simulation knows where the real objects are."
     ),
 )
+
+
+@server.tool()
+@_motion_tool
+def scan_desk() -> dict:
+    """REAL mode: look at the desk with the wrist camera and move the simulated objects to where
+    the real ones are (call this first in real mode, and again after objects were moved by hand).
+    In simulation it just reports that the objects are known."""
+    if MODE != "real":
+        return {"ok": True, "note": f"{MODE} mode: the simulated objects are already known"}
+    wc = _wristcam()
+    if wc is None:
+        return {"ok": False, "error": "the wrist camera is not calibrated: run calibrate_wristcam.py"}
+    dets = _look(*wc.cal["spot"])
+    seen = _update_from_camera(dets)
+    return {"ok": True,
+            "seen": {n: {"position": _r(list(d["xy"]) + [0.0])[:2], "yaw_deg": round(np.degrees(d["yaw"]))}
+                     for n, d in seen.items()},
+            "not_seen": [n for n in OBJECTS if n not in seen and n != "paper"],
+            "other_detections": len(dets) - len(seen)}
 
 
 @server.tool()
@@ -636,12 +785,14 @@ def get_scene_state() -> dict:
             objs[n] = {"position": _r(data.xpos[b.id]),
                        "half_size": _r(model.geom_size[g.id]),
                        "shape": mujoco.mjtGeom(model.geom_type[g.id]).name.replace("mjGEOM_", "").lower()}
-        cup = data.geom_xpos[model.geom("cup_bottom").id]  # static body is fused into world
+        cup_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "cup_bottom")
+        cup = data.geom_xpos[cup_id].copy() if cup_id >= 0 else None   # static: fused into world
     return {
         "gripper": {"tcp_position": _r(_tcp()), "opening": round(_gripper_opening(), 2),
                     "holding": attached["name"]},
         "objects": objs,
-        "pen_cup": {"position": _r(cup), "inner_half_size": 0.027, "height": 0.09},
+        **({"pen_cup": {"position": _r(cup), "inner_half_size": 0.027, "height": 0.09}}
+           if cup is not None else {}),
         "workspace": {k: list(v) for k, v in WORKSPACE.items()},
         "mode": MODE,
         **({"real_arm": _twin_state()} if MIRROR else {}),
@@ -656,6 +807,9 @@ def move_gripper_to(x: float, y: float, z: float, yaw_deg: float = 0.0,
     yaw_deg sets the jaw closing direction in the horizontal plane (0 = along x, 90 = along y).
     Fails without moving if the target is out of reach."""
     target = np.array([x, y, z])
+    if MODE == "real" and DESK_Z is None and z < UNCALIBRATED_MIN_Z and not _desk_calibration_running:
+        return {"ok": False, "error": f"the real desk height is not calibrated yet: the gripper stays "
+                                      f"above z={UNCALIBRATED_MIN_Z} (run calibrate_desk.py)"}
     for k, (lo, hi) in zip("xyz", WORKSPACE.values()):
         v = {"x": x, "y": y, "z": z}[k]
         if not lo <= v <= hi:
@@ -666,20 +820,26 @@ def move_gripper_to(x: float, y: float, z: float, yaw_deg: float = 0.0,
     sag = _sag["offset"] if (MODE == "real" and _sag["at"] is not None
                              and np.linalg.norm(target - _sag["at"]) < 0.06) else np.zeros(3)
     cands, best_err = [], 1e9
-    for yw in (yaw_deg, yaw_deg + 180.0):        # parallel jaws: yaw and yaw+180 grip the same way
+    for yw in ((yaw_deg,) if _exact_yaw else (yaw_deg, yaw_deg + 180.0)):   # parallel jaws: same grip
         for P_try in ([target + sag, target] if sag.any() else [target]):
             q_c, e_c = solve_ik_best(P_try, yw)
             best_err = min(best_err, e_c)
             if e_c <= 0.01:
-                cands.append((float(np.max(np.abs(q_c - q_now))), yw, q_c, P_try))
+                cands.append((_pose_cost(q_c, q_now), yw, q_c, P_try))
                 break
     if not cands:
         return {"ok": False, "error": f"unreachable with the gripper pointing down "
                                       f"(closest {best_err*100:.1f} cm away)"}
-    _, yaw_deg, q, P = min(cands, key=lambda c: c[0])   # least joint motion
+    _, yaw_deg, q, P = min(cands, key=lambda c: c[0])   # best load sharing
+    if MODE == "real":
+        peak = _peak_load(q)
+        if peak > LOAD_BUDGET:
+            return {"ok": False, "error": f"too far from the base: the arm joints would have to hold {peak:.0f} % "
+                                          f"of their torque (the servos' overload protection trips at about 20 %). "
+                                          f"Try a target closer to the robot base (y smaller)."}
     _move_arm(q, max(0.3, duration))
     # closed-loop touch-up: commanding P gives R, so the servo sag is P - R; aim at target + sag
-    for _ in range(2):
+    for _ in range(0 if not _precise else 1 if MODE == "real" else 2):
         R = _tcp()
         if np.linalg.norm(target - R) < 0.003:
             break
@@ -737,7 +897,7 @@ def close_gripper() -> dict:
 @_motion_tool
 def pick_object(name: str) -> dict:
     """One-call pick: open, approach from above, descend, grasp and lift the named object
-    (e.g. "cube", "pen_red"). The jaws are turned to fit the object (pens are gripped across).
+    (e.g. "snack", "pen_red"). The jaws are turned to fit the object (pens are gripped across).
     Returns whether it is held. Use this instead of the single steps when you can."""
     if name not in OBJECTS:
         return {"ok": False, "error": f"unknown object {name}, choose from {OBJECTS}"}
@@ -745,29 +905,43 @@ def pick_object(name: str) -> dict:
     if 2 * half_h < MIN_GRASP_HEIGHT:
         return {"ok": False, "error": f"{name} is too flat to pick up with the gripper "
                                       f"({2 * half_h * 1000:.0f} mm high)"}
+    if MODE == "real" and _wristcam() is not None:     # where is it really? look from right above
+        with lock:
+            exp = data.xpos[model.body(name).id][:2].copy()
+        dets = [d for d in _look(*exp) if d["name"] == name and np.linalg.norm(d["xy"] - exp) < 0.06]
+        if not dets:
+            return {"ok": False, "error": f"the wrist camera does not see {name} near "
+                                          f"({exp[0]:.3f}, {exp[1]:.3f}); call scan_desk() first"}
+        _update_from_camera(dets[:1], only=name)
     options = _grasp_options(name)
     if not options:
         return {"ok": False, "error": f"{name} is too wide for the gripper"}
     with lock:
         pos = data.xpos[model.body(name).id].copy()
     x, y = float(pos[0]), float(pos[1])
+    global _soft_target
     for yaw, width in options:               # next option if the approach would hit something
         _preshape(width)
         z_grasp = _safe_grasp_z(x, y, yaw, float(pos[2]))   # thin objects: as low as the desk allows here
-        for z, dur in [(0.08, 1.5), (z_grasp, 1.0)]:
-            r = move_gripper_to(x, y, z, yaw, dur)
+        z_above = z_grasp + APPROACH_DZ             # low approach: stretched out high loads J2 most
+        for z, dur in [(z_above, 1.5), (z_grasp, 1.0)]:
+            _soft_target = name if z == z_grasp else None    # the jaws may brush its sides
+            try:
+                r = move_gripper_to(x, y, z, yaw, dur)
+            finally:
+                _soft_target = None
             if not r["ok"]:
                 break
         if r["ok"]:
             break
         if "refused by the simulation check" not in r.get("error", ""):
             return {"ok": False, "step": "approach", **r}
-        move_gripper_to(x, y, 0.08, yaw, 1.0)    # back up before the next orientation
+        move_gripper_to(x, y, z_above, yaw, 1.0)  # back up before the next orientation
     else:
         return {"ok": False, "step": "approach", **r}
     c = close_gripper()
     grasp.update(yaw=yaw, height=z_grasp - (float(pos[2]) - half_h))   # TCP above the object's bottom
-    lift = move_gripper_to(x, y, 0.08, yaw, 1.0)     # back to the approach point (known reachable)
+    lift = move_gripper_to(x, y, z_above, yaw, 1.0)  # back to the approach point (known reachable)
     if not lift["ok"]:
         return {"ok": False, "step": "lift", "holding": c["holding"], **lift}
     return {"ok": bool(c["holding"]), "holding": c["holding"], "yaw_deg": round(yaw),
@@ -782,14 +956,15 @@ def place_at(x: float, y: float) -> dict:
     held = attached["name"] or "object"
     yaw = grasp["yaw"]                        # keep the orientation it was picked with
     z_place = max(_z_min_grasp(), grasp["height"] + 0.004)   # object bottom ~4 mm above the desk
-    r = move_gripper_to(x, y, 0.08, yaw, 1.5)
+    z_carry = z_place + APPROACH_DZ
+    r = move_gripper_to(x, y, z_carry, yaw, 1.5)
     if not r["ok"]:
         return {"ok": False, "step": "carry", **r}
     r = move_gripper_to(x, y, z_place, yaw, 1.0)
     if not r["ok"]:
         return {"ok": False, "step": "lower", **r}
     open_gripper()
-    move_gripper_to(x, y, 0.08, yaw, 0.8)
+    move_gripper_to(x, y, z_carry, yaw, 0.8)
     return {"ok": True, "placed": held, "at": [round(x, 3), round(y, 3)]}
 
 
@@ -806,10 +981,81 @@ def _ui_status():
     return {"holding": _gripped_object(), "real_arm": _twin_state()}
 
 
+def view_from(x, y, h, yaw=0.0):
+    """Wrist camera view pose: gripper at (x, y, h) pointing down with EXACTLY this yaw
+    (the camera turns with the gripper, so yaw+180 would show the image upside down)."""
+    global _exact_yaw, _precise
+    _exact_yaw, _precise = True, False
+    try:
+        return move_gripper_to(x, y, h, yaw, 1.2)
+    finally:
+        _exact_yaw, _precise = False, True
+
+
+# ----------------------------------------------------------------------------
+# wrist camera: where are the real objects? (real mode, after calibrate_wristcam.py)
+_wc = None
+
+
+def _wristcam():
+    global _wc
+    if _wc is None:
+        import wristcam
+        _wc = wristcam.WristCam()
+    return _wc if _wc.ready else None
+
+
+def _look(x, y):
+    """Look down from above (x, y) at the calibrated height. Returns the detections with desk
+    positions: [{name, xy, yaw, area}] (yaw: long-axis direction, for pens)."""
+    import wristcam
+    wc = _wristcam()
+    r = view_from(x, y, wc.cal["h_view"] + (DESK_Z or 0.0), wc.cal["yaw"])
+    if not r["ok"]:
+        raise SimCheckFailed(f"cannot look from ({x:.2f}, {y:.2f}): {r.get('error')}")
+    t = time.time()
+    time.sleep(0.4)
+    img = wristcam.fresh_frame(cams, after=t + 0.3)
+    g = _tcp()[:2]                       # ACTUAL gripper position (joint readings)
+    J = np.array(wc.cal["J"])
+    out = []
+    for det in wristcam.detect_objects(img):
+        xy = wc.to_desk(g, det["pixel"])
+        axis = -np.linalg.solve(J, det["axis_px"])          # image axis -> desk direction
+        out.append({"name": wristcam.classify(det), "xy": xy, "area": det["area"],
+                    "yaw": float(np.arctan2(axis[1], axis[0]))})
+    return out
+
+
+def _place_sim(name, xy, yaw=None):
+    """Move a simulated object to where the camera saw the real one (keeps its height)."""
+    qa, da = _obj_qadr(name)
+    with lock:
+        data.qpos[qa:qa + 2] = xy
+        if yaw is not None and name.startswith("pen"):
+            base = np.array([0.7071068, 0.0, 0.7071068, 0.0])     # capsule axis along x
+            qz = np.array([np.cos(yaw / 2), 0.0, 0.0, np.sin(yaw / 2)])
+            quat = np.zeros(4)
+            mujoco.mju_mulQuat(quat, qz, base)
+            data.qpos[qa + 3:qa + 7] = quat
+        data.qvel[da:da + 6] = 0.0
+        mujoco.mj_forward(model, data)
+
+
+def _update_from_camera(dets, only=None):
+    """Put the sim objects where the camera saw them (largest detection per object)."""
+    seen = {}
+    for d in dets:
+        if d["name"] in OBJECTS and d["name"] not in seen and (only is None or d["name"] == only):
+            seen[d["name"]] = d
+            _place_sim(d["name"], d["xy"], d["yaw"])
+    return seen
+
+
 def _start_web_ui():
     try:
         from web_ui import WebUI
-        cams = None
+        global cams
         if os.environ.get("ELROBOT_CAMS", "1") == "1":
             from station_cams import StationCams
             cams = StationCams()
@@ -827,6 +1073,14 @@ def _start_web_ui():
         return False
 
 
+def _log_desk_height():
+    if DESK_Z is not None:
+        log.info("desk height %+.1f mm: sim desk, cup and objects shifted to match", DESK_Z * 1000)
+    elif MODE == "real":
+        log.warning("desk height not calibrated: the gripper stays %.0f cm above the desk "
+                    "(run calibrate_desk.py)", UNCALIBRATED_MIN_Z * 100)
+
+
 def start_simulation(ui=UI):
     """Start the physics thread and the chosen UI (web | viewer | none).
     Real mode needs its own web UI (its STOP button): without it the arm is not enabled."""
@@ -835,6 +1089,7 @@ def start_simulation(ui=UI):
     if ui == "viewer":
         import mujoco.viewer  # noqa: F401  (needed before launch_passive)
     global bot
+    _log_desk_height()
     ui_ok = ui != "web" or _start_web_ui()
     if MIRROR:
         from robot_bridge import RealElRobot

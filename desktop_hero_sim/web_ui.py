@@ -6,7 +6,7 @@ Runs inside the process that owns the MuJoCo model (robot_mcp_server.py with
 ELROBOT_UI=web, the default) and only READS the simulation state.
 
     python web_ui.py            # sim + UI without the MCP server (for testing)
-    python web_ui.py --demo     # same, and the arm keeps picking/placing the cube
+    python web_ui.py --demo     # same, and the arm keeps picking/placing the snack
 
 Open http://localhost:8090  (ELROBOT_UI_PORT to change it).
 Rendering is offscreen (MUJOCO_GL=egl, set before mujoco is imported).
@@ -433,7 +433,7 @@ if __name__ == "__main__":
     os.environ.setdefault("MUJOCO_GL", "egl")
     os.environ["ELROBOT_UI"] = "none"            # the server module must not open its own viewer
     p = argparse.ArgumentParser()
-    p.add_argument("--demo", action="store_true", help="keep picking and placing the cube")
+    p.add_argument("--demo", action="store_true", help="keep picking and placing the snack")
     args = p.parse_args()
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import robot_mcp_server as rs
@@ -443,8 +443,8 @@ if __name__ == "__main__":
         def demo():
             time.sleep(2)
             while True:
-                for step in (lambda: rs.pick_object("cube"), lambda: rs.place_at(0.10, 0.22),
-                             lambda: rs.pick_object("cube"), lambda: rs.place_at(-0.05, 0.18),
+                for step in (lambda: rs.pick_object("snack"), lambda: rs.place_at(0.10, 0.22),
+                             lambda: rs.pick_object("snack"), lambda: rs.place_at(-0.05, 0.18),
                              rs.go_home):
                     try:
                         log.info("demo: %s", step())

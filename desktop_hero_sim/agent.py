@@ -1,8 +1,9 @@
 """
 Claude Sonnet controls the simulated ElRobot through the MCP server.
 
-    export ANTHROPIC_API_KEY=sk-ant-...
-    python agent.py "pick up the cube and put it next to the blue pen"
+    export ANTHROPIC_API_KEY=sk-ant-...      # or put ANTHROPIC_API_KEY=... in ../.env or ./.env
+    python agent.py "pick up the snack and put it next to the blue pen"
+    ELROBOT_MODE=real python agent.py "..."  # the REAL arm (see README)
 
 The script starts robot_mcp_server.py (which opens the MuJoCo viewer), hands its
 tools to Claude, and runs the tool-use loop until Claude is done.
@@ -16,15 +17,39 @@ import anthropic
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-MODEL = os.environ.get("ELROBOT_MODEL", "claude-haiku-5-5")  # or claude-sonnet-5-5
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+
+def _load_env_files():
+    """KEY=value lines from ../.env and ./.env; variables already set in the shell win."""
+    for path in (os.path.join(HERE, "..", ".env"), os.path.join(HERE, ".env")):
+        try:
+            with open(path) as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("export "):
+                        line = line[7:]
+                    k, sep, v = line.partition("=")
+                    if sep and k and not k.startswith("#"):
+                        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        except OSError:
+            pass
+
+
+_load_env_files()
+MODEL = os.environ.get("ELROBOT_MODEL", "claude-haiku-5-5")  # or claude-sonnet-5-5
+
 SYSTEM = (
-    "You control a real-time simulated 7-DOF robot arm with a parallel gripper on a desk, "
-    "using the tools provided. Always call get_scene_state first and read object positions "
-    "from it - never guess coordinates. Use pick_object and place_at for pick-and-place; "
+    "You control a 7-DOF robot arm with a parallel gripper on a desk, using the tools provided. "
+    "get_scene_state tells the mode: 'sim' is a simulation, 'real' is the REAL arm (every motion "
+    "is checked in the simulation first). Always call get_scene_state first and read object "
+    "positions from it - never guess coordinates. In mode 'real' call scan_desk once at the start "
+    "(and after objects were moved by hand): the wrist camera puts the simulated objects where "
+    "the real ones are. Use pick_object and place_at for pick-and-place; "
     "use the single-step tools only to recover from a failure. Check 'holding' after a pick. "
-    "If a step fails, read the error, adjust and retry. Finish with a one-sentence summary."
+    "If a step is refused by the simulation check or is unreachable, you may adjust and retry. "
+    "If a tool reports a SAFETY STOP, never retry: stop and tell the user. "
+    "Finish with a one-sentence summary."
 )
 
 
@@ -78,5 +103,9 @@ async def run(task: str):
 
 
 if __name__ == "__main__":
-    task = " ".join(sys.argv[1:]) or "Pick up the cube and lift it."
+    if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+        sys.exit("No ANTHROPIC_API_KEY: export it, or add a line ANTHROPIC_API_KEY=sk-ant-... "
+                 f"to {os.path.normpath(os.path.join(HERE, '..', '.env'))} (git-ignored). "
+                 "The robot server was not started.")
+    task = " ".join(sys.argv[1:]) or "Pick up the snack and lift it."
     asyncio.run(run(task))

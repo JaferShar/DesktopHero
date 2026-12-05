@@ -18,6 +18,8 @@ Conversion per joint (calibration.json, written by calibrate.py):
 
 Quick read test (prints live values while you move the arm by hand):
     python robot_bridge.py
+Torque off (asks first; hand on the arm):
+    python robot_bridge.py --release
 
 SAFETY (write path)
   enable()      speed + acceleration caps and goal = present position are written
@@ -67,6 +69,7 @@ RAM_GOAL_POSITION = 0x2A
 RAM_GOAL_SPEED = 0x2E           # u16, steps/s, 0 = maximum
 RAM_TORQUE_LIMIT = 0x30         # u16, 0..1000 = 0..100 % (EEPROM max is 500 on this arm)
 RAM_PRESENT_POSITION = 0x38
+RAM_PRESENT_LOAD = 0x3C         # u16, 0.1 % of max torque, bit 10 = direction
 RAM_STATUS = 0x41             # error bits (Station driver memory.rs; the teleop example wrongly uses 0x40)
 RAM_PRESENT_CURRENT = 0x45
 
@@ -113,6 +116,14 @@ def _claim_arm(bus_serial):
     os.ftruncate(fd, 0)
     os.pwrite(fd, f"{os.getpid()} {' '.join(sys.argv)[:200]}".encode(), 0)
     _owner_fd = fd
+
+
+_STATUS_BITS = {0: "input voltage", 1: "position sensor", 2: "overheat", 3: "overcurrent",
+                4: "angle", 5: "overload (too much load: the servo lets go briefly)"}
+
+
+def _status_text(v):
+    return ", ".join(t for b, t in _STATUS_BITS.items() if v >> b & 1) or f"status {v}"
 
 
 def follower_serial():
@@ -184,6 +195,7 @@ class RealElRobot:
         self._motors = {}           # id -> dict(pos, goal, torque, current, status, t)
         self._t_frame = 0.0
         self._jump = None           # (servo id, ticks, time) of the last impossible jump
+        self._peak = {}             # servo id -> peak load (%) since pop_peak_load()
         self._loop = None           # asyncio loop + client of the reader thread (used to send)
         self._client = None
         self._wlock = threading.RLock()
@@ -238,6 +250,18 @@ class RealElRobot:
         return sorted(i for i, m in self.motors().items() if m["torque"])
 
     # ------------------------------------------------------------------ writing
+    def pop_peak_load(self):
+        """{joint label: peak load %} since the last call (only joints above 5 %)."""
+        with self._lock:
+            peak, self._peak = self._peak, {}
+        return {self._label(i): v for i, v in sorted(peak.items()) if v > 5}
+
+    def _label(self, servo_id):
+        for j, l in zip(JOINTS, LABELS):
+            if self.cal and self.cal["joints"][j]["id"] == servo_id:
+                return l
+        return f"servo {servo_id}"
+
     def _ids(self):
         return [self.cal["joints"][j]["id"] for j in JOINTS]
 
@@ -299,7 +323,7 @@ class RealElRobot:
         ms = self.motors()
         bad = {i: m["status"] for i, m in ms.items() if m["status"] & ~STATUS_IGNORE}
         if bad:
-            self.stop(f"servo error status {bad}")
+            self.stop("servo error: " + "; ".join(f"{self._label(i)}: {_status_text(v)}" for i, v in bad.items()))
             raise SafetyStop(self.stopped)
         off = [i for i in self._ids() if not ms[i]["torque"]]
         if off:      # released by someone else: a goal write would silently re-arm them
@@ -472,6 +496,7 @@ class RealElRobot:
                     torque=b[RAM_TORQUE_ENABLE] != 0,
                     status=b[RAM_STATUS],
                     current=_u16(b, RAM_PRESENT_CURRENT),
+                    load=(_u16(b, RAM_PRESENT_LOAD) & 0x3FF) / 10.0,      # percent
                     # end stops recorded by Station's calibration (raw ticks)
                     range_min=m.get_range_min(), range_max=m.get_range_max(),
                     range_frozen=bool(m.get_range_freezed()),
@@ -485,11 +510,26 @@ class RealElRobot:
                             self._jump = (i, d, now)
                 self._motors.update(upd)
                 self._t_frame = now
+                for i, m in upd.items():
+                    self._peak[i] = max(self._peak.get(i, 0.0), m["load"])
 
 
 # ---------------------------------------------------------------------------- read test
 if __name__ == "__main__":
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="[bridge] %(message)s")
+    if "--release" in sys.argv:          # python robot_bridge.py --release : torque off
+        bot = RealElRobot().start()
+        on = bot.torque_on()
+        if not on:
+            print("torque is already off on all servos")
+            sys.exit(0)
+        if input(f"torque is ON for servos {on}. Torque OFF? The arm sags or falls: "
+                 f"put your hand on it first. [y/N] ").strip().lower() not in ("y", "yes"):
+            sys.exit(1)
+        bot.release()
+        time.sleep(0.5)
+        print("torque off" if not bot.torque_on() else f"still on: {bot.torque_on()}")
+        sys.exit(0)
     bot = RealElRobot()
     print(f"bus {bot.bus_serial} via Station at {bot.host}; READ ONLY, nothing is sent", flush=True)
     bot.start()

@@ -11,7 +11,7 @@
     },
     "rev_motor_02": {
       "id": 2,
-      "offset": 2039,
+      "offset": 1989,
       "direction": 1,
       "scale": 0.0015339807878856412,
       "lo": -1.6122,
@@ -77,5 +77,7 @@
     "7": 2276,
     "8": 1307
   },
-  "note": "q = direction*(ticks-offset)*scale wrapped around the middle of [lo, hi]; written by calibrate.py"
+  "note": "q = direction*(ticks-offset)*scale wrapped around the middle of [lo, hi]; written by calibrate.py",
+  "desk_z": 0.0025,
+  "note_j2_fix": "2026-12-05 16:24: J2 offset 2039 -> 1989 (+4.4 deg) and desk_z 2.5 mm from the desk touch fit; previous file: calibration.json.pre_j2fix"
 }

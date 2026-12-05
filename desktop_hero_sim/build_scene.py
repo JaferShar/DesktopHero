@@ -132,18 +132,23 @@ free_object("pen_red", [0.13, 0.20, 0.006], quat=[0.7071, 0, 0.7071, 0], rgba=[0
 free_object("pen_blue", [-0.14, 0.18, 0.006], quat=[0.7071, 0.7071, 0, 0], rgba=[0.1, 0.2, 0.8, 1], **PEN)
 free_object("paper", [-0.06, 0.30, 0.002], type=mujoco.mjtGeom.mjGEOM_BOX,
             size=[0.05, 0.07, 0.001], mass=0.005, rgba=[0.95, 0.95, 0.95, 1])
-free_object("cube", [0.03, 0.23, 0.0151], type=mujoco.mjtGeom.mjGEOM_BOX,  # 2 cm clear of the red pen for the jaws
-            size=[0.015, 0.015, 0.015], mass=0.02, rgba=[1.0, 0.75, 0.1, 1],
+# close to the base: stretched out low, J2 exceeds the servos' overload protection (25 % for 2 s)
+# the real object is a round snack ball, ~2 cm. Modelled as a 2 cm box: same width and height
+# for grasp planning, but it neither squeezes out of the jaws nor rolls away like a sim sphere.
+free_object("snack", [0.02, 0.17, 0.0101], type=mujoco.mjtGeom.mjGEOM_BOX,
+            size=[0.010, 0.010, 0.010], mass=0.006, rgba=[0.55, 0.33, 0.15, 1],
             friction=[1.5, 0.01, 0.001], condim=4)
 
 # pen cup (static) as 4 thin walls + bottom
-cup = wb.add_body(name="pen_cup", pos=[0.17, 0.08, 0])
-for i, (dx, dy, sx, sy) in enumerate([(0.03, 0, 0.003, 0.03), (-0.03, 0, 0.003, 0.03),
-                                      (0, 0.03, 0.03, 0.003), (0, -0.03, 0.03, 0.003)]):
-    cup.add_geom(name=f"cup_wall{i}", type=mujoco.mjtGeom.mjGEOM_BOX, size=[sx, sy, 0.045],
-                 pos=[dx, dy, 0.045], rgba=[0.2, 0.6, 0.3, 1], **WORLD)
-cup.add_geom(name="cup_bottom", type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.03, 0.03, 0.003],
-             pos=[0, 0, 0.003], rgba=[0.2, 0.6, 0.3, 1], **WORLD)
+WITH_CUP = False          # there is no pen cup on the real desk
+if WITH_CUP:
+    cup = wb.add_body(name="pen_cup", pos=[0.17, 0.08, 0])
+    for i, (dx, dy, sx, sy) in enumerate([(0.03, 0, 0.003, 0.03), (-0.03, 0, 0.003, 0.03),
+                                          (0, 0.03, 0.03, 0.003), (0, -0.03, 0.03, 0.003)]):
+        cup.add_geom(name=f"cup_wall{i}", type=mujoco.mjtGeom.mjGEOM_BOX, size=[sx, sy, 0.045],
+                     pos=[dx, dy, 0.045], rgba=[0.2, 0.6, 0.3, 1], **WORLD)
+    cup.add_geom(name="cup_bottom", type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.03, 0.03, 0.003],
+                 pos=[0, 0, 0.003], rgba=[0.2, 0.6, 0.3, 1], **WORLD)
 
 # --- compile, check, save ---------------------------------------------------
 model = spec.compile()
