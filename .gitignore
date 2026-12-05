@@ -1,0 +1,7 @@
+robot-pizza-cup/
+__pycache__/
+.venv/
+*.task
+*.pt
+*.zip
+desktop_hero_backup_*/
