@@ -13,7 +13,8 @@ voice.py – Desktop Hero speaks (ElevenLabs), driven by the game events.
 
 Playback via ffplay (part of ffmpeg: sudo apt install ffmpeg).
 
-Test:   export ELEVENLABS_API_KEY=...   then   python voice.py --test
+Voices: voices.json (python design_voices.py) – one narrator per theme + the spine for posture lines.
+Test:   python voice.py --test wizard      (or cute / fishing)
 """
 import hashlib
 import os
@@ -26,7 +27,7 @@ import threading
 import time
 
 LANG = "de"                               # "de" or "en"
-VOICE_ID = "pNInz6obpgDQGcFmaJgB"         # ElevenLabs pre-made voice "Adam" – swap freely
+VOICE_ID = "pNInz6obpgDQGcFmaJgB"         # fallback: pre-made voice "Adam" (if voices.json is missing)
 # Model: everything gets generated ONCE and cached (python voice.py --prefetch), so speed hardly matters
 # -> always use the best model. If the account can't use one, the next one in the list is tried.
 # Override with env var DH_TTS_MODEL=eleven_v3 (for example).
@@ -55,6 +56,31 @@ def load_dotenv():
 
 
 load_dotenv()
+
+# Designed voices (python design_voices.py): speaker -> voice ID.
+# Speakers: wizard / cute / fishing = the narrator of that theme, spine = the whiny spine.
+VOICES_JSON = os.path.join(HERE, "voices.json")
+
+
+def load_voices():
+    try:
+        import json
+        with open(VOICES_JSON) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+VOICES = load_voices()
+SPINE_KEYS = {"posture_bad"}              # these sentences are spoken by the spine itself
+
+
+def voice_id_for(speaker):
+    return VOICES.get(speaker) or VOICE_ID
+
+
+def speaker_for(key, theme=None):
+    return "spine" if key in SPINE_KEYS else (theme or THEME)
 
 # Enemy names with article (German needs ein/eine, der/die)
 ENEMY_NAMES = {
@@ -92,7 +118,6 @@ THEME_PHRASES = {
             "victory": ["Yay! {The_enemy} lächelt wieder!", "Juhu! {The_enemy} ist wieder fröhlich!"],
             "player_hit": ["Bonk! Steh auf!", "Aua, es piesackt dich! Hoch!"],
             "power_spell": ["Riesenherz!", "Volle Glitzerkraft!"],
-            "posture_bad": ["Schön gerade sitzen!", "Rücken gerade, du schaffst das!"],
             "stamina_low": ["Dein Glitzer ist fast leer. Ein paar Kniebeugen füllen ihn auf!"],
         },
         "fishing": {
@@ -156,7 +181,11 @@ PHRASES = {
         "enemy_hit": ["Treffer!", "Weiter so!", "Noch {n}!"],
         "victory": ["Sieg! {The_enemy} ist erledigt!", "Stark! {The_enemy} ist besiegt!"],
         "defeat": ["Du wurdest besiegt. Steh nächstes Mal schneller auf!"],
-        "posture_bad": ["Sitz gerade, Held!", "Deine Haltung! Schultern zurück!"],
+        "posture_bad": ["Au, mein dritter Lendenwirbel!",
+                        "Ich bin eine Wirbelsäule, keine Banane! Setz dich gerade hin!",
+                        "Hallo? Hier unten! Ich werde gerade zusammengefaltet!",
+                        "Oh nein, nicht schon wieder krumm! Schultern zurück, bitte!",
+                        "Meine Bandscheiben weinen. Richtig, sie weinen!"],
         "life_low": ["Deine Lebenspunkte sind fast leer! Achte auf deine Haltung!"],
         "food_low": ["Du bist dehydriert! Trink einen Schluck Wasser!",
                      "Wassertank fast leer! Zeit zu trinken!"],
@@ -172,7 +201,9 @@ PHRASES = {
         "enemy_hit": ["Hit!", "Keep going!", "{n} more!"],
         "victory": ["Victory! {The_enemy} is done!", "Strong! {The_enemy} is defeated!"],
         "defeat": ["You were defeated. Stand up faster next time!"],
-        "posture_bad": ["Sit up straight, hero!", "Your posture! Shoulders back!"],
+        "posture_bad": ["Ouch, my third lumbar vertebra!",
+                        "I'm a spine, not a banana! Sit up straight!",
+                        "Hello? Down here! I'm being folded in half!"],
         "life_low": ["Your health is almost empty! Mind your posture!"],
         "food_low": ["You're dehydrated! Take a sip of water!",
                      "Water tank almost empty! Time to drink!"],
@@ -247,18 +278,18 @@ class Voice:
             return                                   # someone's talking -> skip the unimportant one
         text = random.choice(phrases(key)).format(**values)
         try:
-            self._queue.put_nowait(text)
+            self._queue.put_nowait((text, speaker_for(key)))
             self._last[key] = now
         except queue.Full:
             pass
 
     # --- internals ------------------------------------------------------------
-    def _cache_path(self, text):
-        h = hashlib.md5(f"{VOICE_ID}|{MODEL_ID}|{LANG}|{text}".encode()).hexdigest()[:16]
+    def _cache_path(self, text, voice_id=VOICE_ID):
+        h = hashlib.md5(f"{voice_id}|{MODEL_ID}|{LANG}|{text}".encode()).hexdigest()[:16]
         return os.path.join(CACHE_DIR, f"{h}.mp3")
 
-    def _convert(self, text, model):
-        kwargs = dict(voice_id=VOICE_ID, model_id=model, text=text, output_format="mp3_44100_128")
+    def _convert(self, text, model, voice_id=VOICE_ID):
+        kwargs = dict(voice_id=voice_id, model_id=model, text=text, output_format="mp3_44100_128")
         if FORCE_LANGUAGE:
             kwargs["language_code"] = LANG
         try:
@@ -270,9 +301,11 @@ class Voice:
                 return b"".join(self._client.text_to_speech.convert(**kwargs))
             raise
 
-    def synthesize(self, text):
-        """Returns the path to the mp3 (from the cache or freshly generated), or None."""
-        path = self._cache_path(text)
+    def synthesize(self, text, speaker=None):
+        """Returns the path to the mp3 (from the cache or freshly generated), or None.
+        speaker: wizard / cute / fishing / spine (default: narrator of the current theme)."""
+        vid = voice_id_for(speaker or THEME)
+        path = self._cache_path(text, vid)
         if os.path.exists(path):
             return path
         if not self.api_key:
@@ -284,7 +317,7 @@ class Voice:
         audio = None
         while audio is None:
             try:
-                audio = self._convert(text, MODEL_ID)
+                audio = self._convert(text, MODEL_ID, vid)
             except Exception as e:
                 msg = str(e).lower()
                 fatal = any(w in msg for w in ("quota", "credit", "api key", "unauthorized", "401",
@@ -294,7 +327,7 @@ class Voice:
                     raise
                 print(f"[voice] model {MODEL_ID} not usable ({str(e)[:80]}) -> trying {MODELS[nxt]}")
                 MODEL_ID = MODELS[nxt]
-                path = self._cache_path(text)
+                path = self._cache_path(text, vid)
                 if os.path.exists(path):
                     return path
         with open(path, "wb") as f:
@@ -303,11 +336,11 @@ class Voice:
 
     def _worker(self):
         while True:
-            text = self._queue.get()
+            text, speaker = self._queue.get()
             self._busy = True
-            print(f"[voice] {text}")
+            print(f"[voice] ({speaker}) {text}")
             try:
-                path = self.synthesize(text) if self.enabled else None
+                path = self.synthesize(text, speaker) if self.enabled else None
                 if path and self._player:
                     subprocess.run(self._player + [path])
             except Exception as e:                      # no network, quota, ... -> keep running
@@ -315,35 +348,63 @@ class Voice:
             self._busy = False
 
 
-def prefetch(v):
-    """Generates ALL sentences of ALL themes once (n = 0..9 for enemy_hit)."""
-    count = 0
-    texts = set()
+def all_texts():
+    """Every (text, speaker) the game can say (n = 0..9 for enemy_hit)."""
+    items = set()
     for theme in ("wizard", "cute", "fishing"):
         for key in PHRASES[LANG]:
+            speaker = speaker_for(key, theme)
             for line in phrases(key, theme=theme):
                 if "_enemy}" in line:
                     for kind in ENEMY_NAMES[LANG]:
-                        texts.add(line.format(**enemy_values(kind, theme)))
+                        items.add((line.format(**enemy_values(kind, theme)), speaker))
                 elif "{n}" in line:
-                    texts.update(line.format(n=n) for n in range(10))
+                    items.update((line.format(n=n), speaker) for n in range(10))
                 else:
-                    texts.add(line)
-    for text in sorted(texts):
-        if v.synthesize(text):
-            count += 1
-    print(f"[voice] {count} of {len(texts)} sentences in the cache ({CACHE_DIR})")
+                    items.add((line, speaker))
+    return sorted(items)
+
+
+def prefetch(v, ask=True):
+    """Generates ALL sentences of ALL themes once. Prints a credit estimate first."""
+    items = all_texts()
+    todo = [(t, s) for t, s in items if not os.path.exists(v._cache_path(t, voice_id_for(s)))]
+    chars = sum(len(t) for t, _ in todo)
+    print(f"[voice] {len(items)} sentences, {len(todo)} missing, {chars} characters "
+          f"-> roughly {chars} credits (estimate, 1 credit per character)")
+    if todo and ask:
+        try:
+            ok = input("Generate now? [y/N] ").strip().lower() in ("y", "j", "yes", "ja")
+        except EOFError:
+            ok = False
+        if not ok:
+            return print("[voice] cancelled.")
+    count = 0
+    for i, (text, speaker) in enumerate(todo, 1):
+        print(f"[voice] {i}/{len(todo)} ({speaker}) {text}", flush=True)
+        try:
+            if v.synthesize(text, speaker):
+                count += 1
+        except Exception as e:
+            print(f"[voice] {speaker}: {text[:40]} failed: {str(e)[-200:]}")
+            break
+    print(f"[voice] {count} of {len(todo)} generated, cache: {CACHE_DIR}")
 
 
 if __name__ == "__main__":
     v = Voice()
     print(f"[voice] model order: {' -> '.join(MODELS)}")
+    print(f"[voice] voices: {VOICES or 'voices.json missing -> Adam for everything'}")
     if "--prefetch" in sys.argv:
-        prefetch(v)
+        prefetch(v, ask="--yes" not in sys.argv)
     elif "--test" in sys.argv:
-        for ev in [("encounter", "slime"), ("enemy_hit", 3), ("victory", "slime"), ("food", "low")]:
+        i = sys.argv.index("--test")
+        if len(sys.argv) > i + 1:
+            set_theme(sys.argv[i + 1])
+        print(f"[voice] theme {THEME}")
+        for ev in [("encounter", "slime"), ("enemy_hit", 3), ("posture", "BAD"), ("victory", "slime"), ("food", "low")]:
             v.on_event(ev)
-            time.sleep(3.5)
+            time.sleep(4.5)
         time.sleep(2)
         print(f"[voice] used model: {MODEL_ID}")
     else:
