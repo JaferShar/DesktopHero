@@ -15,11 +15,13 @@ Playback via ffplay (part of ffmpeg: sudo apt install ffmpeg).
 
 Voices: voices.json (python design_voices.py) – one narrator per theme + the spine for posture lines.
 Test:   python voice.py --test wizard      (or cute / fishing)
+        python voice.py --test-tags wizard  (emotions: whispers / excited / tired / annoyed / the spine suffering)
 """
 import hashlib
 import os
 import queue
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -221,6 +223,51 @@ COOLDOWN = {
 }
 IMPORTANT = {"encounter", "victory", "defeat", "fight"}   # these are never skipped
 
+# ---- emotions: ElevenLabs audio tags, chosen from the game state -------------------------------
+# Only eleven_v4 / eleven_v4_turbo / eleven_v3 understand tags; for other models they are stripped
+# (otherwise they would be read aloud).
+TAG_MODELS = ("eleven_v4", "eleven_v4_turbo", "eleven_v3")
+EVENT_TAGS = {"encounter": "[whispers]", "victory": "[excited]", "defeat": "[sad]",
+              "power_spell": "[shouting]", "food_low": "[tired]"}
+NO_MOOD = {"enemy_hit", "drink"}           # short shouts / praise: always neutral
+SPINE_TAGS = ["[sighs]", "[frustrated]", "[crying]"]   # 1st, 2nd, 3rd+ bad posture in a row
+BAD_WINDOW = 600                           # s: posture BAD events counted for "getting worse"
+ANNOYED_AFTER = 2                          # this many BAD events in the window -> narrator annoyed
+
+
+def emotion_tag(key, speaker, bad_count, water_low):
+    """The audio tag for one sentence, or ''. bad_count = posture BAD events in the last BAD_WINDOW s."""
+    if speaker == "spine":
+        return SPINE_TAGS[min(max(bad_count, 1), len(SPINE_TAGS)) - 1]
+    if key in EVENT_TAGS:
+        return EVENT_TAGS[key]
+    if key in NO_MOOD:
+        return ""
+    if bad_count >= ANNOYED_AFTER:
+        return "[annoyed]"
+    if water_low:
+        return "[tired]"
+    return ""
+
+
+def possible_tags(key, speaker):
+    """Every tag emotion_tag() can return for this sentence type (for prefetch)."""
+    if speaker == "spine":
+        return list(SPINE_TAGS)
+    if key in EVENT_TAGS:
+        return [EVENT_TAGS[key]]
+    if key in NO_MOOD:
+        return [""]
+    return ["", "[annoyed]", "[tired]"]
+
+
+def with_tag(tag, text):
+    return f"{tag} {text}" if tag else text
+
+
+def strip_tags(text):
+    return re.sub(r"\[[^\]]*\]\s*", "", text).strip()
+
 
 def event_to_phrase_key(event):
     """Translates the game events into sentence types. Returns (key, values) or (None, None)."""
@@ -248,6 +295,8 @@ class Voice:
         self.enabled = enabled
         self._client = None
         self._last = {}
+        self._bad_times = []                       # times of posture BAD events (for the mood)
+        self.water_low = False
         self._queue = queue.Queue(maxsize=2)
         self._busy = False
         # ffplay (from ffmpeg) or mpg123 – whichever is installed
@@ -266,6 +315,12 @@ class Voice:
 
     # --- public ---------------------------------------------------------------
     def on_event(self, event):
+        name, val = event
+        now = time.monotonic()
+        if name == "food" and val in ("low", "recovered"):
+            self.water_low = val == "low"
+        elif name == "posture" and val == "BAD":
+            self._bad_times = [t for t in self._bad_times if now - t < BAD_WINDOW] + [now]
         key, values = event_to_phrase_key(event)
         if key:
             self.say_key(key, **values)
@@ -276,9 +331,11 @@ class Voice:
             return
         if self._busy and key not in IMPORTANT:
             return                                   # someone's talking -> skip the unimportant one
-        text = random.choice(phrases(key)).format(**values)
+        speaker = speaker_for(key)
+        bad = len([t for t in self._bad_times if now - t < BAD_WINDOW])
+        text = with_tag(emotion_tag(key, speaker, bad, self.water_low), random.choice(phrases(key)).format(**values))
         try:
-            self._queue.put_nowait((text, speaker_for(key)))
+            self._queue.put_nowait((text, speaker))
             self._last[key] = now
         except queue.Full:
             pass
@@ -289,6 +346,8 @@ class Voice:
         return os.path.join(CACHE_DIR, f"{h}.mp3")
 
     def _convert(self, text, model, voice_id=VOICE_ID):
+        if model not in TAG_MODELS:
+            text = strip_tags(text)
         kwargs = dict(voice_id=voice_id, model_id=model, text=text, output_format="mp3_44100_128")
         if FORCE_LANGUAGE:
             kwargs["language_code"] = LANG
@@ -356,12 +415,12 @@ def all_texts():
             speaker = speaker_for(key, theme)
             for line in phrases(key, theme=theme):
                 if "_enemy}" in line:
-                    for kind in ENEMY_NAMES[LANG]:
-                        items.add((line.format(**enemy_values(kind, theme)), speaker))
+                    texts = [line.format(**enemy_values(kind, theme)) for kind in ENEMY_NAMES[LANG]]
                 elif "{n}" in line:
-                    items.update((line.format(n=n), speaker) for n in range(10))
+                    texts = [line.format(n=n) for n in range(10)]
                 else:
-                    items.add((line, speaker))
+                    texts = [line]
+                items.update((with_tag(tag, t), speaker) for t in texts for tag in possible_tags(key, speaker))
     return sorted(items)
 
 
@@ -397,6 +456,19 @@ if __name__ == "__main__":
     print(f"[voice] voices: {VOICES or 'voices.json missing -> Adam for everything'}")
     if "--prefetch" in sys.argv:
         prefetch(v, ask="--yes" not in sys.argv)
+    elif "--test-tags" in sys.argv:
+        i = sys.argv.index("--test-tags")
+        if len(sys.argv) > i + 1:
+            set_theme(sys.argv[i + 1])
+        print(f"[voice] theme {THEME} – emotions")
+        steps = [("encounter", "slime"), ("victory", "slime"), ("player_hit", 2),   # whispers, excited, neutral
+                 ("food", "low"), ("player_hit", 2),                               # tired, tired
+                 ("posture", "BAD"), ("posture", "BAD"), ("player_hit", 2),        # spine sighs, spine frustrated, annoyed
+                 ("posture", "BAD")]                                               # spine crying
+        for ev in steps:
+            v._last.clear()                                                        # no cooldowns in the test
+            v.on_event(ev)
+            time.sleep(5.5)
     elif "--test" in sys.argv:
         i = sys.argv.index("--test")
         if len(sys.argv) > i + 1:
