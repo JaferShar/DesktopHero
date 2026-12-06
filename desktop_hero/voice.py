@@ -31,7 +31,7 @@ import time
 LANG = "de"                               # "de" or "en"
 # Extra loudness for ALL audio (voice, recap, sound effects), in dB. A limiter keeps it from clipping.
 # Override without code change: DH_VOLUME_DB=12 python main.py
-VOLUME_DB = float(os.getenv("DH_VOLUME_DB", "12"))
+VOLUME_DB = float(os.getenv("DH_VOLUME_DB", "16"))
 
 
 def player_cmd():
