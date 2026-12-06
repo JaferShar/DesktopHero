@@ -55,6 +55,11 @@ def debug_lines(state):
                           f"torso {p.torso:4.1f} (gut<={p.torso_good:.0f}, 0 bei {p.torso_max:.0f})  ({p.side})", WHITE))
     else:
         lines.append(("Haltung: aus (keine Kamera)", GREY))
+    spine = state.get("spine")
+    if spine is not None:
+        lines.append((f"Spine (Servo): flex {spine.flex:.2f}", GREEN))
+    elif p is not None:
+        lines.append(("Spine (Servo): nicht verbunden", GREY))
 
     d = state["drink"]
     ratio = "-" if d.ratio is None else f"{d.ratio:.2f}"

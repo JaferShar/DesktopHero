@@ -2,8 +2,8 @@
 main.py – Desktop Hero, Spielwelt (normale Version für die Demo).
 
 Beispiele:
-  python main.py                              # OAK für alles; Seiten- und Frontansicht zeigen beide die OAK
-  python main.py --side-cam 2                 # Haltung über Kamera 2 (später die Reachy)
+  python main.py                              # vorne OAK, Seite Reachy-Kamera (falls eingesteckt)
+  python main.py --side-cam 2                 # Haltung über Kamera 2
   python main.py --side-cam off               # ohne Haltung
   python main.py --drink-cam 0                # Trinken über eine andere Kamera
   python main.py --lang en --fullscreen

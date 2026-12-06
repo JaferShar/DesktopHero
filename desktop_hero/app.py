@@ -67,7 +67,7 @@ def run(debug=False, argv=None):
                     "drink": core.drink, "encounters": core.encounters, "free_exercise": core.free_squat,
                     "standing": core.standing, "gauges": core.gauges,
                     "fps_front": front.fps, "fps_side": side.fps if side else 0.0,
-                    "recent_events": core.recent,
+                    "recent_events": core.recent, "spine": core.spine,
                 })
             if not core.voice.enabled:
                 cv2.putText(view, "STUMM", (view.shape[1] - 90, 22),

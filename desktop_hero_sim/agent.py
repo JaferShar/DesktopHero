@@ -45,10 +45,11 @@ SYSTEM = (
     "is checked in the simulation first). Always call get_scene_state first and read object "
     "positions from it - never guess coordinates. In mode 'real' call scan_desk once at the start "
     "(and after objects were moved by hand): the wrist camera puts the simulated objects where "
-    "the real ones are. Use pick_object and place_at for pick-and-place; "
+    "the real ones are. Use pick_object and place_at for pick-and-place. To give an object to the user "
+    "('hand me', 'give me'), pick_object it, then call hand_over (the arm turns to its right and opens there); "
     "use the single-step tools only to recover from a failure. Check 'holding' after a pick. "
     "If a step is refused by the simulation check or is unreachable, you may adjust and retry. "
-    "If a tool reports a SAFETY STOP, never retry: stop and tell the user. "
+    "If a tool reports a SAFETY STOP, never retry: stop and tell the user. After any other failed tool the arm has already opened the gripper and gone back to its start pose (see 'recovery' in the result): nothing is held any more. "
     "Finish with a one-sentence summary."
 )
 

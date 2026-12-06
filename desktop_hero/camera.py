@@ -4,9 +4,13 @@ camera.py – opens any camera source behind the same interface (read / isOpened
   open_camera("0")          -> local webcam 0
   open_camera("http://...") -> phone stream (DroidCam / IP Webcam)
   open_camera("oak")        -> Luxonis OAK-D, RGB camera via DepthAI v3
+  open_camera("reachy")     -> Reachy Mini head camera (USB), found by name, so the /dev/video number doesn't matter
 
 The OAK-D is NOT a normal webcam: cv2.VideoCapture does not see it, so it goes through DepthAI.
 """
+import glob
+import os
+
 import cv2
 
 OAK_SIZE = (640, 480)   # plenty for MediaPipe, keeps latency low
@@ -39,10 +43,29 @@ class OakCamera:
             pass
 
 
+def find_reachy():
+    """Number of the Reachy Mini camera's video device (/dev/videoN), or None if it is not plugged in."""
+    found = []
+    for d in glob.glob("/sys/class/video4linux/video*"):
+        try:
+            name = open(os.path.join(d, "name")).read()
+            index = open(os.path.join(d, "index")).read().strip()
+        except OSError:
+            continue
+        if "reachy" in name.lower() and index == "0":     # index 0 = the picture node (1 = metadata)
+            found.append(int(d.rsplit("video", 1)[1]))
+    return min(found) if found else None
+
+
 def open_camera(source="0"):
     source = str(source)
     if source.lower() == "oak":
         return OakCamera()
+    if source.lower() == "reachy":
+        n = find_reachy()
+        if n is None:
+            raise RuntimeError("Reachy Mini camera not found (is the USB cable plugged in?)")
+        return cv2.VideoCapture(n, cv2.CAP_V4L2)
     if source.isdigit():
         return cv2.VideoCapture(int(source))
     return cv2.VideoCapture(source)

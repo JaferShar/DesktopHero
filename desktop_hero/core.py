@@ -4,17 +4,19 @@ core.py – the game logic of Desktop Hero, WITHOUT any display.
 Both displays (OpenCV: app.py, game world: app_game.py) use exactly this class,
 so they are guaranteed to behave identically.
 
-Camera roles (any source: number, "oak", phone URL, "off"):
+Camera roles (any source: number, "oak", "reachy", phone URL, "off"):
   --front-cam   front view: squats, fights, standing up, drinking    (default: oak)
-  --side-cam    side view: posture (later the Reachy)                 (default: same as front)
+  --side-cam    side view: posture                                    (default: reachy if plugged in, else front)
   --drink-cam   optional, if drinking should use a different camera   (default: front)
+The physical spine (modules/spine_servo.py, if the ESP32 is plugged in) follows the posture score;
+--no-spine turns it off.
 The same source for several roles is opened only ONCE.
 """
 import argparse
 import time
 
 import voice as voice_mod
-from camera import ThreadedCamera
+from camera import ThreadedCamera, find_reachy
 from gauges import Gauges
 from modules.encounters import EncounterManager
 from modules.exercises.squat import Squat
@@ -28,9 +30,9 @@ from recap import SessionStats
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="Desktop Hero")
     ap.add_argument("--front-cam", "--exercise-cam", dest="front_cam", default="oak",
-                    help="front camera: squats/fights/drinking (e.g. oak, 0, URL)")
+                    help="front camera: squats/fights/drinking (e.g. oak, reachy, 0, URL)")
     ap.add_argument("--side-cam", "--posture-cam", dest="side_cam", default=None,
-                    help="side camera for posture; default = same as --front-cam; 'off' = no posture")
+                    help="side camera for posture; default = reachy if plugged in, else same as --front-cam; 'off' = no posture")
     ap.add_argument("--drink-cam", default=None, help="camera for drinking (default: --front-cam)")
     ap.add_argument("--lang", default="de", choices=["de", "en"], help="voice language")
     ap.add_argument("--no-voice", action="store_true", help="start without voice")
@@ -45,6 +47,10 @@ def parse_args(argv=None):
     ap.add_argument("--rotate", type=int, default=0, choices=[0, 90, 270],
                     help="screen only physically turned: draw portrait and turn the picture (90 or 270)")
     ap.add_argument("--display", type=int, default=0, help="which screen the window opens on (0, 1, ...)")
+    ap.add_argument("--no-reachy", action="store_true",
+                    help="don't wake the Reachy Mini at start / put it to sleep at the end")
+    ap.add_argument("--no-spine", action="store_true",
+                    help="don't drive the physical spine (STS3215 servo on the Nano ESP32)")
     return ap.parse_args(argv)
 
 
@@ -86,9 +92,19 @@ class DesktopHeroCore:
         front = args.front_cam
         if front == "off":
             raise SystemExit("--front-cam must not be 'off' (it is the main camera).")
-        side = args.side_cam if args.side_cam is not None else front
+        side = args.side_cam
+        if side is None:
+            side = "reachy" if find_reachy() is not None else front
+            if side == front:
+                print("[camera] Reachy camera not found -> side view uses the front camera")
         drink = args.drink_cam or front
         self.roles = {"front": front, "side": side, "drink": drink}
+
+        self.reachy = None
+        if not args.no_reachy and find_reachy() is not None:     # Reachy plugged in -> wake it up
+            from reachy import Reachy
+            self.reachy = Reachy()
+            self.reachy.wake()
 
         self.sources = {}
         for src in set(s for s in self.roles.values() if s != "off"):
@@ -101,6 +117,11 @@ class DesktopHeroCore:
         self.voice = voice_mod.Voice(enabled=not args.no_voice)
         self.gauges = Gauges()
         self.posture = PostureChecker() if self.side else None
+        self.spine = None                  # physical spine: follows the posture score
+        if self.posture and not getattr(args, "no_spine", False):
+            from modules.spine_servo import SpineServo
+            spine = SpineServo()
+            self.spine = spine if spine.connected else None
         self.drink = DrinkDetector()
         self.free_squat = Squat()          # squats outside of fights -> mana
         self.last = time.monotonic()
@@ -163,6 +184,8 @@ class DesktopHeroCore:
                     self.shout_power()
                 elif cmd == "drink":
                     self.manual_drink()
+        if self.spine:
+            self.spine.set_score(self.posture.score)
         events += self.gauges.update(dt, posture_score=self.posture.score if self.posture else None)
         self.stats.sample(self.posture.score if self.posture else None, dt)
         for ev in events:
@@ -203,7 +226,11 @@ class DesktopHeroCore:
         return e.enemy.exercise if (e.enemy and e.state == "FIGHT") else self.free_squat
 
     def close(self):
+        if self.spine:
+            self.spine.close()             # back to straight
         if self.mic:
             self.mic.close()
         for s in self.sources.values():
             s.close()
+        if self.reachy:
+            self.reachy.sleep()

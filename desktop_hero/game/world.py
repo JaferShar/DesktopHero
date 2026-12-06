@@ -307,6 +307,7 @@ class GameWorld:
             "encounters": core.encounters, "free_exercise": core.free_squat, "standing": core.standing,
             "gauges": core.gauges, "fps_front": core.front.fps,
             "fps_side": core.side.fps if core.side else 0.0, "recent_events": core.recent,
+            "spine": core.spine,
         })
         lines.append((f"Render {render_fps:4.1f} FPS | Theme {self.theme.key}: {self.theme.summary()}", (160, 160, 160)))
         rect = self.layout["debug"]
