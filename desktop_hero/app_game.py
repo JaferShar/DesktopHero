@@ -3,7 +3,9 @@ app_game.py – Desktop Hero as a game world (pygame). main.py / main_debug.py s
 
 Logic: core.py (identical for all views). Graphics: game/ (placeholders until real PNGs exist in assets/).
 Keys: e=enemy  d=drank (manual)  c=calibrate posture  r=recap (radio play)  p=Feuerball (shout)  m=mute  f / F11=fullscreen  1/2/3=theme  q / Esc=quit
-Touch/mouse: the 3 buttons bottom right switch the theme (wizard / cute / fishing).
+Touch/mouse: the 3 buttons at the bottom switch the theme (wizard / cute / fishing).
+Layout: --layout auto|landscape|portrait (auto = portrait if the screen is taller than wide, e.g. a small
+vertical screen next to the laptop; --portrait is short for --layout portrait).
 """
 import os
 import sys
@@ -11,7 +13,7 @@ import sys
 import pygame
 
 from core import DesktopHeroCore, parse_args
-from game.world import H, W, GameWorld
+from game.world import H, PH, PW, W, GameWorld
 from recap import Recap
 
 
@@ -28,13 +30,17 @@ def run(debug=False, argv=None):
     flags = pygame.SCALED | pygame.RESIZABLE
     if args.fullscreen:
         flags |= pygame.FULLSCREEN
+    portrait = want_portrait(args)
+    size = (PW, PH) if portrait else (W, H)
+    print(f"  Layout: {'portrait' if portrait else 'landscape'} {size[0]}x{size[1]}")
     try:
-        screen = pygame.display.set_mode((W, H), flags, display=args.display)
+        screen = pygame.display.set_mode(size, flags, display=args.display)
     except (TypeError, pygame.error):
-        screen = pygame.display.set_mode((W, H), flags)
+        screen = pygame.display.set_mode(size, flags)
     pygame.display.set_caption("Desktop Hero" + (" [DEBUG]" if debug else ""))
     import voice as voice_mod
-    world = GameWorld(screen, core, debug, theme=args.theme, on_theme_change=voice_mod.set_theme)
+    world = GameWorld(screen, core, debug, theme=args.theme, on_theme_change=voice_mod.set_theme,
+                      portrait=portrait)
     core.listeners.append(world.on_event)
     recap = Recap(core.voice)
     world.recap = recap
@@ -52,7 +58,7 @@ def run(debug=False, argv=None):
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     world.handle_click(event.pos)           # touch screens usually send this too
                 elif event.type == pygame.FINGERDOWN:
-                    world.handle_click((event.x * W, event.y * H))
+                    world.handle_click((event.x * world.size[0], event.y * world.size[1]))
                 elif event.type == pygame.KEYDOWN:
                     k = event.key
                     if k in (pygame.K_q, pygame.K_ESCAPE):
@@ -89,6 +95,18 @@ def run(debug=False, argv=None):
     finally:
         core.close()
         pygame.quit()
+
+
+def want_portrait(args):
+    """--layout portrait/landscape, or auto: portrait if the chosen screen is taller than wide."""
+    if args.layout != "auto":
+        return args.layout == "portrait"
+    try:
+        sizes = pygame.display.get_desktop_sizes()
+        w, h = sizes[args.display] if args.display < len(sizes) else sizes[0]
+        return h > w
+    except (AttributeError, IndexError, pygame.error):
+        return False
 
 
 def exit_recap(screen, world, core, recap, clock):

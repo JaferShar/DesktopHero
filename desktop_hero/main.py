@@ -7,6 +7,8 @@ Beispiele:
   python main.py --side-cam off               # ohne Haltung
   python main.py --drink-cam 0                # Trinken über eine andere Kamera
   python main.py --lang en --fullscreen
+  python main.py --portrait --display 1 --fullscreen   # Hochformat auf dem kleinen Zweitbildschirm
+                                              # (--layout auto erkennt Hochkant-Bildschirme von selbst)
   python main.py --help
 
 Tasten: e=Gegner  d=getrunken  c=Haltung kalibrieren  m=stumm  f/F11=Vollbild  q/Esc=Ende

@@ -410,7 +410,7 @@ class FishingTheme(Theme):
     def draw_overlay(self, screen):
         """Catch log bottom left."""
         w = self.w
-        rect = pygame.Rect(12, 452, 230, 150)
+        rect = w.layout["overlay"]
         w.panel(screen, rect)
         n = len(w.catches)
         title = w.f_small.render(f"Fangbuch – {n} Fisch{'e' if n != 1 else ''}", True, (230, 240, 245))

@@ -39,6 +39,9 @@ def parse_args(argv=None):
     ap.add_argument("--fullscreen", action="store_true", help="start in fullscreen")
     ap.add_argument("--pip", action="store_true", help="(OpenCV version) side camera thumbnail also in normal mode")
     ap.add_argument("--theme", default="wizard", choices=["wizard", "cute", "fishing"], help="theme at start")
+    ap.add_argument("--layout", default="auto", choices=["auto", "landscape", "portrait"],
+                    help="screen layout; auto = portrait if the screen is taller than wide")
+    ap.add_argument("--portrait", dest="layout", action="store_const", const="portrait", help="= --layout portrait")
     ap.add_argument("--display", type=int, default=0, help="which screen the window opens on (0, 1, ...)")
     return ap.parse_args(argv)
 
