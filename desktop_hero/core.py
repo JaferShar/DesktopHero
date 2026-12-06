@@ -42,6 +42,8 @@ def parse_args(argv=None):
     ap.add_argument("--layout", default="auto", choices=["auto", "landscape", "portrait"],
                     help="screen layout; auto = portrait if the screen is taller than wide")
     ap.add_argument("--portrait", dest="layout", action="store_const", const="portrait", help="= --layout portrait")
+    ap.add_argument("--rotate", type=int, default=0, choices=[0, 90, 270],
+                    help="screen only physically turned: draw portrait and turn the picture (90 or 270)")
     ap.add_argument("--display", type=int, default=0, help="which screen the window opens on (0, 1, ...)")
     return ap.parse_args(argv)
 

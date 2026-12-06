@@ -6,6 +6,8 @@ Keys: e=enemy  d=drank (manual)  c=calibrate posture  r=recap (radio play)  p=Fe
 Touch/mouse: the 3 buttons at the bottom switch the theme (wizard / cute / fishing).
 Layout: --layout auto|landscape|portrait (auto = portrait if the screen is taller than wide, e.g. a small
 vertical screen next to the laptop; --portrait is short for --layout portrait).
+--rotate 90|270: the screen is only physically turned (the OS still shows landscape) -> draw portrait and
+turn the picture; try the other value if it is upside down.
 """
 import os
 import sys
@@ -30,13 +32,18 @@ def run(debug=False, argv=None):
     flags = pygame.SCALED | pygame.RESIZABLE
     if args.fullscreen:
         flags |= pygame.FULLSCREEN
-    portrait = want_portrait(args)
+    rotate = args.rotate
+    portrait = bool(rotate) or want_portrait(args)        # --rotate: screen only physically turned
     size = (PW, PH) if portrait else (W, H)
-    print(f"  Layout: {'portrait' if portrait else 'landscape'} {size[0]}x{size[1]}")
+    win_size = (size[1], size[0]) if rotate else size
+    print(f"  Layout: {'portrait' if portrait else 'landscape'} {size[0]}x{size[1]}"
+          + (f", gedreht um {rotate}°" if rotate else ""))
     try:
-        screen = pygame.display.set_mode(size, flags, display=args.display)
+        window = pygame.display.set_mode(win_size, flags, display=args.display)
     except (TypeError, pygame.error):
-        screen = pygame.display.set_mode(size, flags)
+        window = pygame.display.set_mode(win_size, flags)
+    screen = pygame.Surface(size) if rotate else window      # rotate: draw upright, turn when presenting
+    view = View(window, screen, rotate)
     pygame.display.set_caption("Desktop Hero" + (" [DEBUG]" if debug else ""))
     import voice as voice_mod
     world = GameWorld(screen, core, debug, theme=args.theme, on_theme_change=voice_mod.set_theme,
@@ -56,9 +63,9 @@ def run(debug=False, argv=None):
                 if event.type == pygame.QUIT:
                     running = False
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    world.handle_click(event.pos)           # touch screens usually send this too
+                    world.handle_click(view.to_world(event.pos))   # touch screens usually send this too
                 elif event.type == pygame.FINGERDOWN:
-                    world.handle_click((event.x * world.size[0], event.y * world.size[1]))
+                    world.handle_click(view.to_world((event.x * window.get_width(), event.y * window.get_height())))
                 elif event.type == pygame.KEYDOWN:
                     k = event.key
                     if k in (pygame.K_q, pygame.K_ESCAPE):
@@ -86,15 +93,36 @@ def run(debug=False, argv=None):
             dt = clock.tick(60) / 1000.0
             world.update(dt)
             world.draw(clock.get_fps())
-            pygame.display.flip()
+            view.present()
             frames += 1
             if max_frames and frames >= max_frames:
                 running = False
         if not max_frames and not args.no_recap and core.voice.enabled and core.stats.has_activity():
-            exit_recap(screen, world, core, recap, clock)
+            exit_recap(view, world, core, recap, clock)
     finally:
         core.close()
         pygame.quit()
+
+
+class View:
+    """Puts the drawn frame on the window. With --rotate the upright portrait frame is turned by 90/270
+    degrees (for a screen that is only physically turned), and clicks are mapped back."""
+    def __init__(self, window, canvas, rotate=0):
+        self.window, self.canvas, self.rotate = window, canvas, rotate
+
+    def present(self):
+        if self.rotate:
+            self.window.blit(pygame.transform.rotate(self.canvas, self.rotate), (0, 0))
+        pygame.display.flip()
+
+    def to_world(self, pos):
+        u, v = pos
+        cw, ch = self.canvas.get_size()
+        if self.rotate == 90:                                # turned counter-clockwise
+            return (cw - 1 - v, u)
+        if self.rotate == 270:                               # turned clockwise
+            return (v, ch - 1 - u)
+        return (u, v)
 
 
 def want_portrait(args):
@@ -109,7 +137,7 @@ def want_portrait(args):
         return False
 
 
-def exit_recap(screen, world, core, recap, clock):
+def exit_recap(view, world, core, recap, clock):
     """At the end: play the recap; the window stays open with the banner. Any key / closing = skip."""
     if not recap.busy():
         recap.start(core.stats.as_dict(world.catches), world.theme.key)
@@ -121,7 +149,7 @@ def exit_recap(screen, world, core, recap, clock):
                 return
         world.update(clock.tick(30) / 1000.0)
         world.draw()
-        pygame.display.flip()
+        view.present()
 
 
 if __name__ == "__main__":

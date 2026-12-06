@@ -9,6 +9,7 @@ Beispiele:
   python main.py --lang en --fullscreen
   python main.py --portrait --display 1 --fullscreen   # Hochformat auf dem kleinen Zweitbildschirm
                                               # (--layout auto erkennt Hochkant-Bildschirme von selbst)
+  python main.py --rotate 90 --display 1 --fullscreen  # Bildschirm nur physisch gedreht (sonst --rotate 270)
   python main.py --help
 
 Tasten: e=Gegner  d=getrunken  c=Haltung kalibrieren  m=stumm  f/F11=Vollbild  q/Esc=Ende
