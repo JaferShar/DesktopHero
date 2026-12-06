@@ -84,21 +84,57 @@ Every theme is just a different skin on the same events.
 | 📦 | **Ultralytics YOLO11** | cup / bottle near the mouth = a real sip |
 | 📷 | **DepthAI** (Luxonis OAK-D) + **OpenCV** | cameras, threaded, always the newest frame |
 | 🎮 | **pygame** | the game world, animations, touch buttons |
-| 🔊 | **ElevenLabs** | every sound in the game (below) |
+| 🔊 | **ElevenLabs** SDK | every voice and sound in the game ([chapter 6](#6--elevenlabs--the-game-has-a-voice)) |
 
-### ElevenLabs – every sound reacts to your body
+## 6 · ElevenLabs – the game has a voice
 
-| API | In the game |
+> **Every sound in Desktop Hero comes from ElevenLabs, and every sound carries information about your body.**
+
+All of it runs through the **ElevenLabs Python SDK** with our own API key, loaded from `.env` and never committed.
+
+### 🎭 A cast, not a narrator
+Every world has its own voice actor, plus one character in every world: **the spine**.
+
+| Character | Voice | Listen |
+|---|---|---|
+| 🧙 Old wizard mentor | Voice Design | [▶ wizard](desktop_hero/assets/voice_design/wizard/chosen.mp3) |
+| 🧚 Glitter fairy (Cute) | Voice Design | [▶ fairy](desktop_hero/assets/voice_design/cute/chosen.mp3) |
+| 🎣 Calm old angler | Voice Design | [▶ angler](desktop_hero/assets/voice_design/fishing/chosen.mp3) |
+| 🦴 The whiny spine | Voice Design | [▶ spine](desktop_hero/assets/voice_design/spine/chosen.mp3) |
+
+**Voice Design** (`eleven_ttv_v3`): we described each character in one sentence, generated 3 previews and picked the best by ear.
+We also tried voices from the **Voice Library**, and the pre-made voice *Adam* is the fallback.
+
+### 🗣️ Text to Speech, with feelings
+Game events become German sentences (`eleven_v4 → v3 → multilingual_v2` fallback).
+**Audio tags** come from the game state:
+
+| Game state | Tag |
 |---|---|
-| **Voice Design** | one narrator per world + a whiny voice for the **spine** |
-| **Text to Speech** (v3 audio tags) | emotions from the game state: `[whispers]` on ambush, `[excited]` on victory, the spine goes `[sighs]` → `[frustrated]` → `[crying]` |
-| **Sound Effects** | spells, hits, splashes, ambience – per world |
-| **Text to Dialogue** | end of session: a short **radio play** where mentor and spine recap your day |
-| **Realtime Speech to Text** | shout *„Feuerball!“* to charge a power spell |
+| enemy sneaks up | `[whispers]` |
+| victory | `[excited]` |
+| water low | `[tired]` |
+| you keep slouching | mentor gets `[annoyed]` · spine goes `[sighs]` → `[frustrated]` → `[crying]` |
+
+### 🎤 Speech to Text, in real time
+`python main.py --mic`: shout **„Feuerball!“** and your next squat becomes a power spell. Say **„Ich hab getrunken“** to log a drink.
+Uses the realtime model `scribe_v2_realtime`, and listens only while it matters.
+
+### 💥 Sound Effects
+One set per world from text prompts (`eleven_text_to_sound_v2`), plus a looping ambience:
+[▶ spell](desktop_hero/assets/sfx/wizard/spell_cast.mp3) · [▶ power spell](desktop_hero/assets/sfx/wizard/power_spell.mp3) · [▶ enemy appears](desktop_hero/assets/sfx/wizard/enemy_appear.mp3) · [▶ fish bites](desktop_hero/assets/sfx/fishing/bite.mp3) · [▶ reel](desktop_hero/assets/sfx/fishing/reel.mp3) · [▶ catch](desktop_hero/assets/sfx/fishing/catch.mp3)
+
+### 📻 Text to Dialogue: the radio play
+Press `r`, or just quit: mentor and spine talk about **your** session (squats, sips, posture, enemies, fish) in a radio play under 45 seconds.
+
+### 🎨 Images
+We also used ElevenLabs image generation for some of the sprite art.
+
+### 💾 Demo-proof
+Everything except the recap is generated **once** (`--prefetch`) and cached on disk.
+The live demo never waits for the network and keeps running offline.
 
 > *„Ich bin eine Wirbelsäule, keine Banane! Setz dich gerade hin!“* – the spine
-
-Everything is generated once and cached, so the live demo never waits for the network.
 
 <p align="center"><img src="docs/media/fishing_victory.png" width="60%"></p>
 
@@ -116,12 +152,15 @@ python main_debug.py      # same game with skeleton + debug panel
 
 ## 🎬 Post-credits scene: the robot arm
 
-<p align="center"><img src="docs/media/robot_twin.png" width="70%"></p>
-<p align="center"><sub>Digital twin of the arm in MuJoCo, next to its wrist and top cameras.</sub></p>
+<p align="center"><img src="docs/media/robot_pen_x3.gif" width="40%"></p>
+<p align="center"><sub><b>×3 speed.</b> First the digital twin plans the move, then the real arm hands over the pen.</sub></p>
 
-We also taught a **NormaCore ElRobot** arm to work on the desk: Claude picks and places objects
-through an **MCP server**, every move is checked in a **MuJoCo** simulation first, then runs on the real arm
+We also taught a **NormaCore ElRobot** arm to help at the desk. Claude picks and places objects
+through an **MCP server**. Every move is checked in a **MuJoCo** simulation first, then runs on the real arm
 (real → sim → real).
 
-It worked – but it felt forced next to the game, so we cut it from the project.
+<p align="center"><img src="docs/media/robot_twin.png" width="60%"></p>
+<p align="center"><sub>The twin in MuJoCo, next to its wrist and top cameras.</sub></p>
+
+It worked, but it felt forced next to the game, so we cut it from the project.
 The code is still here: [`desktop_hero_sim/`](desktop_hero_sim/).
