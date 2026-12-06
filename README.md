@@ -6,6 +6,10 @@
 
 *KA:IGNITE hackathon · Companion track + ElevenLabs side track*
 
+## 🎬 Demo
+
+1. [▶ Desktop Hero in action (YouTube Short)](https://youtube.com/shorts/bKMgD3zulE4)
+
 ---
 
 ## 1 · The problem
