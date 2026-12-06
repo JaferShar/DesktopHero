@@ -130,6 +130,8 @@ PEN = dict(type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.006, 0.06, 0], mass=0.01,
            condim=6, friction=[1.0, 0.005, 0.002])
 free_object("pen_red", [0.13, 0.20, 0.006], quat=[0.7071, 0, 0.7071, 0], rgba=[0.8, 0.1, 0.1, 1], **PEN)
 free_object("pen_blue", [-0.14, 0.18, 0.006], quat=[0.7071, 0.7071, 0, 0], rgba=[0.1, 0.2, 0.8, 1], **PEN)
+# parked off the desk (x, y = 0.6) until the wrist camera sees a black pen on the real desk
+free_object("pen_black", [0.6, 0.6, 0.006], quat=[0.7071, 0, 0.7071, 0], rgba=[0.08, 0.08, 0.08, 1], **PEN)
 free_object("paper", [-0.06, 0.30, 0.002], type=mujoco.mjtGeom.mjGEOM_BOX,
             size=[0.05, 0.07, 0.001], mass=0.005, rgba=[0.95, 0.95, 0.95, 1])
 # close to the base: stretched out low, J2 exceeds the servos' overload protection (25 % for 2 s)

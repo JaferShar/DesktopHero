@@ -8,7 +8,7 @@ calibrate_wristcam.py at one viewing height and gripper yaw:
 With the gripper at g (same height and yaw as the calibration) an object seen at pixel p is at
     o = g - J^-1 (p - p0)
 
-Detection: coloured things on the white desk (saturation > 60, brightness > 25), so the
+Detection: coloured things on the white desk (saturation > 60, brightness > 25) and dark ones (pens), so the
 black jaws and the grey shadow of the arm are ignored; the fixed jaw area of the image is
 masked except the gap between the jaws.
 """
@@ -23,19 +23,34 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CAL_FILE = os.path.join(HERE, "wristcam.json")
 MIN_AREA = 600            # px (1280x720): smaller blobs are noise
 S_MIN, V_MIN = 60, 25     # coloured and not black: objects in the arm's shadow are dark (V ~40)
-# the jaws are fixed in the image (camera on the gripper): ignore that band except the gap
-# between them, and the dark arm parts along the top edge (measured on 1280x720 frames)
+DARK_V = 60               # or simply dark (black pen); the arm's shadow on the desk is V ~100-140
+DARK_BAND = (130, 455)    # rows searched for DARK objects: above = black arm parts, below = gripper body
+# the jaws are fixed in the image (camera on the gripper): ignore them, and the dark arm parts
+# along the top edge (measured on 1280x720 frames, jaws open). Between the jaws (GAP_X) the image
+# is masked from JAW_TOP down, beside them the gripper body starts lower (BODY_TOP), so objects
+# beside the jaws are seen whole (a cut-off pen end shifts its centre by centimetres)
 TOP_EDGE, JAW_TOP, JAW_BOTTOM, GAP_X = 40, 455, 660, (500, 780)
+BODY_TOP, JAW_X = 530, (420, 860)      # JAW_X: columns of the jaws (dark, never search for dark there)
 
 
 def _ignore_mask(h, w):
     m = np.zeros((h, w), bool)
     sy, sx = h / 720.0, w / 1280.0
     m[: int(TOP_EDGE * sy)] = True
-    band = np.zeros((h, w), bool)
-    band[int(JAW_TOP * sy):] = True
-    band[int(JAW_TOP * sy): int(JAW_BOTTOM * sy), int(GAP_X[0] * sx): int(GAP_X[1] * sx)] = False
-    return m | band
+    m[int(BODY_TOP * sy):] = True
+    m[int(JAW_TOP * sy):, int(JAW_X[0] * sx): int(JAW_X[1] * sx)] = True
+    m[int(JAW_TOP * sy): int(JAW_BOTTOM * sy), int(GAP_X[0] * sx): int(GAP_X[1] * sx)] = False
+    return m
+
+
+def _dark_band(h, w):
+    """Where DARK objects are searched: below the black arm parts at the top, above the gripper,
+    and not on the jaws."""
+    sy, sx = h / 720.0, w / 1280.0
+    b = np.zeros((h, w), bool)
+    b[int(DARK_BAND[0] * sy): int(BODY_TOP * sy)] = True
+    b[int(DARK_BAND[1] * sy):, int(JAW_X[0] * sx): int(JAW_X[1] * sx)] = False
+    return b
 
 
 def decode(jpeg):
@@ -108,7 +123,9 @@ def detect_objects(img, min_area=MIN_AREA):
     [{pixel, area, hue (0-180), elongation (major/minor axis), axis_px (unit vector of the long
     axis in the image)}], largest first."""
     hsv = cv2.cvtColor(cv2.GaussianBlur(img, (7, 7), 0), cv2.COLOR_BGR2HSV)
-    keep = (hsv[..., 1] > S_MIN) & (hsv[..., 2] > V_MIN) & ~_ignore_mask(*img.shape[:2])
+    coloured = (hsv[..., 1] > S_MIN) & (hsv[..., 2] > V_MIN)
+    dark = hsv[..., 2] < DARK_V
+    keep = (coloured | (dark & _dark_band(*img.shape[:2]))) & ~_ignore_mask(*img.shape[:2])
     mask = cv2.morphologyEx(keep.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     n, lab, stats, cent = cv2.connectedComponentsWithStats(mask)
     out = []
@@ -120,15 +137,23 @@ def detect_objects(img, min_area=MIN_AREA):
         cov = np.cov(np.vstack([xs, ys]))
         evals, evecs = np.linalg.eigh(cov)                 # ascending
         elong = float(np.sqrt(max(evals[1], 1e-6) / max(evals[0], 1e-6)))
-        hue = float(np.median(hsv[..., 0][lab == i]))
-        out.append({"pixel": np.array(cent[i]), "area": a, "hue": hue, "elongation": elong,
-                    "axis_px": evecs[:, 1]})
+        sel = lab == i
+        centre = np.array(cent[i])
+        if elong > 2.5:            # long thing: middle of its two ends (a thick cap would pull the centroid)
+            t = (np.vstack([xs, ys]).T - centre) @ evecs[:, 1]
+            centre = centre + 0.5 * (t.min() + t.max()) * evecs[:, 1]
+        hue = float(np.median(hsv[..., 0][sel]))
+        out.append({"pixel": centre, "area": a, "hue": hue, "elongation": elong,
+                    "axis_px": evecs[:, 1], "sat": float(np.median(hsv[..., 1][sel])),
+                    "val": float(np.median(hsv[..., 2][sel]))})
     return sorted(out, key=lambda o: -o["area"])
 
 
 def classify(det):
-    """'pen_red' / 'pen_blue' for long thin coloured things, else 'snack' (round)."""
+    """Long thin things are pens ('pen_black' if dark, else by colour), round ones 'snack'."""
     if det["elongation"] > 2.5:
+        if det.get("val", 255) < DARK_V + 10 and det.get("sat", 0) < 90:
+            return "pen_black"
         h = det["hue"]
         if h < 15 or h > 160:
             return "pen_red"

@@ -118,7 +118,7 @@ Game events become German sentences (`eleven_v4 → v3 → multilingual_v2` fall
 
 ### 🎤 Speech to Text, in real time
 `python main.py --mic`: shout **„Feuerball!“** and your next squat becomes a power spell. Say **„Ich hab getrunken“** to log a drink.
-Uses the realtime model `scribe_v2_realtime`, and listens only while it matters.
+Uses the realtime model `scribe_v2_realtime`. A level gate sends audio only while someone speaks.
 
 ### 💥 Sound Effects
 One set per world from text prompts (`eleven_text_to_sound_v2`), plus a looping ambience:
