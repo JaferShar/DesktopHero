@@ -25,8 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SFX_DIR = os.path.join(HERE, "assets", "sfx")
 SFX_MODEL = "eleven_text_to_sound_v2"
 CREDITS_PER_SECOND = 40          # rough estimate for the credit warning (check your ElevenLabs usage page)
-SFX_VOLUME = 0.6                 # voice (ffplay) stays louder
-AMBIENCE_VOLUME = 0.25
+SFX_VOLUME = 1.0                 # same as the voice (ffplay plays at full volume; files are normalized to ~-16 dB like the voice)
+AMBIENCE_VOLUME = 1.0            # the ambience file itself is quieter (TARGET_AMBIENCE_DB)
 # Loudness after generation (ElevenLabs output varies by 30+ dB). Mean volume in dB, a limiter catches the peaks.
 TARGET_DB = -16.0
 TARGET_AMBIENCE_DB = -24.0
@@ -195,7 +195,7 @@ class Sfx:
             snd = None
             if self._ok and os.path.exists(path):
                 try:
-                    snd = self._pg.mixer.Sound(path)
+                    snd = _boost(self._pg, self._pg.mixer.Sound(path))
                 except Exception as e:
                     print(f"[sfx] cannot load {path}: {e}")
             self._sounds[key] = snd
@@ -254,6 +254,24 @@ class Sfx:
         self._pending = [(t, n) for t, n in self._pending if t > now]
         for n in due:
             self.play(n)
+
+
+def _boost(pg, snd):
+    """Amplify a pygame Sound by voice.VOLUME_DB (mixer volume cannot go above 1.0), soft limiter against clipping."""
+    if voice.VOLUME_DB <= 0:
+        return snd
+    try:
+        import numpy as np
+        a = pg.sndarray.array(snd)
+        if a.dtype.kind != "i":
+            return snd
+        full = float(np.iinfo(a.dtype).max)
+        x = a.astype(np.float32) / full * (10 ** (voice.VOLUME_DB / 20))
+        x = np.tanh(x)  # soft clip: quiet parts get the full gain, loud peaks are rounded off
+        return pg.sndarray.make_sound((x * full * 0.97).astype(a.dtype))
+    except Exception as e:
+        print(f"[sfx] no boost ({e})")
+        return snd
 
 
 # ------------------------------------------------------------------ generation

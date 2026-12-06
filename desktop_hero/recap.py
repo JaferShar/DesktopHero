@@ -212,11 +212,7 @@ def generate(lines):
 
 
 def _player():
-    if shutil.which("ffplay"):
-        return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]
-    if shutil.which("mpg123"):
-        return ["mpg123", "-q"]
-    return None
+    return voice_mod.player_cmd()
 
 
 class Recap:

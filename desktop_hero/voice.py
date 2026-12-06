@@ -29,6 +29,20 @@ import threading
 import time
 
 LANG = "de"                               # "de" or "en"
+# Extra loudness for ALL audio (voice, recap, sound effects), in dB. A limiter keeps it from clipping.
+# Override without code change: DH_VOLUME_DB=12 python main.py
+VOLUME_DB = float(os.getenv("DH_VOLUME_DB", "12"))
+
+
+def player_cmd():
+    """Command (list) that plays an mp3 with VOLUME_DB extra gain, or None if no player is installed."""
+    if shutil.which("ffplay"):
+        return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet",
+                "-af", f"volume={VOLUME_DB:.1f}dB,alimiter=limit=0.95:level=false"]
+    if shutil.which("mpg123"):
+        return ["mpg123", "-q", "-f", str(int(32768 * 10 ** (VOLUME_DB / 20)))]
+    return None
+
 VOICE_ID = "pNInz6obpgDQGcFmaJgB"         # fallback: pre-made voice "Adam" (if voices.json is missing)
 # Model: everything gets generated ONCE and cached (python voice.py --prefetch), so speed hardly matters
 # -> always use the best model. If the account can't use one, the next one in the list is tried.
@@ -305,12 +319,7 @@ class Voice:
         self._queue = queue.Queue(maxsize=2)
         self._busy = False
         # ffplay (from ffmpeg) or mpg123 – whichever is installed
-        if shutil.which("ffplay"):
-            self._player = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]
-        elif shutil.which("mpg123"):
-            self._player = ["mpg123", "-q"]
-        else:
-            self._player = None
+        self._player = player_cmd()
         os.makedirs(CACHE_DIR, exist_ok=True)
         if not self.api_key:
             print("[voice] no ELEVENLABS_API_KEY (neither in the environment nor in .env) -> text only")
