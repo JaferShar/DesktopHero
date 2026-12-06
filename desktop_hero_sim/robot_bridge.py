@@ -407,15 +407,6 @@ class RealElRobot:
             self._cmd, self._t_cmd = cmd, now
             return cmd.tolist()
 
-    def set_gripper_torque(self, limit):
-        """Gripper force limit (0..1000 = 0..100 %, max 500 on this arm). RAM register only:
-        it does not move anything and does not switch torque on."""
-        with self._wlock:
-            if not self.enabled:
-                raise SafetyStop("not enabled")
-            gid = self.cal["joints"]["rev_motor_08"]["id"]
-            self._send([(RAM_TORQUE_LIMIT, {gid: int(max(50, min(500, limit))).to_bytes(2, "little")})])
-
     def hold(self):
         """Command every servo that has torque on to its present position.
         (Never writes to a released servo: a goal write would switch its torque back on.)"""

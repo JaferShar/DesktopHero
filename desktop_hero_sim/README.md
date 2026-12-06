@@ -66,7 +66,7 @@ the `stop` tool, or Ctrl+C. After a stop only a human can resume (button in the 
 real -> sim -> real: the arm's joints are mirrored into the sim all the time; `scan_desk` puts the
 sim objects where the wrist camera sees the real ones, and `pick_object` looks again right above
 the object before it grasps. Arm postures: crouched (J2 forward, J3 folded down) within a joint
-load preference of 80 % (ELROBOT_LOAD_BUDGET): IK picks low-load postures, nothing is refused for load.
+load budget of 18 % (the servos' overload protection trips at about 20 %).
 Only one process may control the arm; real mode needs its own web UI (STOP button).
 Torque off after a run: `python robot_bridge.py --release` (hand on the arm).
 
